@@ -8,11 +8,13 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{self, Read},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
+    sync::Arc,
 };
 
 pub struct Clipboard {
+    source: Arc<File>,
     cut: bool,
     items: Vec<Entry>,
 }
@@ -39,7 +41,11 @@ impl App {
             item.check()?;
         }
         self.marked.clear();
-        let clip = Clipboard { cut, items };
+        let clip = Clipboard {
+            cut,
+            items,
+            source: self.directory.clone(),
+        };
         self.message = format!("{} · p paste here · u clear", clip.label());
         self.clipboard = Some(clip);
         Ok(())
@@ -51,10 +57,12 @@ impl App {
             .clipboard
             .take()
             .ok_or_else(|| io::Error::other("clipboard empty"))?;
+        let original = clip.source.metadata()?;
+        let source_id = (original.dev(), original.ino());
         let total = clip.items.len();
         let (done, failure) = checked_batch(&mut clip.items, clip.cut, |item| {
             self.check_dir()?;
-            transfer(item, &self.dir, clip.cut)
+            transfer(item, &self.dir, clip.cut, source_id)
         })?;
         let verb = if clip.cut { "Moved" } else { "Copied" };
         self.message = format!("{verb} {done}/{total}");
@@ -84,7 +92,7 @@ impl App {
     }
 }
 
-fn transfer(item: &Entry, dir: &Path, cut: bool) -> io::Result<()> {
+fn transfer(item: &Entry, dir: &Path, cut: bool, source_id: (u64, u64)) -> io::Result<()> {
     item.check()?;
     let src = &item.path;
     let parent = src
@@ -93,7 +101,11 @@ fn transfer(item: &Entry, dir: &Path, cut: bool) -> io::Result<()> {
     let name = src
         .file_name()
         .ok_or_else(|| io::Error::other("no source name"))?;
-    if directory_id(parent)? == directory_id(dir)? {
+    // Even an identical hard link in a replaced parent is not the staged path.
+    if directory_id(parent)? != source_id {
+        return Err(io::Error::other("source directory changed; stage again"));
+    }
+    if source_id == directory_id(dir)? {
         return Err(io::Error::other("source and destination are the same"));
     }
     if item.directory {

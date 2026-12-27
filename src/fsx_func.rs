@@ -5,6 +5,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Arc,
 };
 
 use ratatui::widgets::ListState;
@@ -73,6 +74,10 @@ impl Entry {
         }
     }
 
+    pub(crate) fn same_entry(&self, other: &Self) -> bool {
+        self.path == other.path && self.identity.is_some() && self.identity == other.identity
+    }
+
     pub fn check(&self) -> io::Result<()> {
         if self.identity != Some(identity(&fs::symlink_metadata(&self.path)?)) {
             return Err(io::Error::other("entry changed; refresh and select again"));
@@ -119,6 +124,23 @@ fn entries(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
     }
     Sort::Name.apply(&mut list);
     Ok(list)
+}
+
+pub(crate) fn read_items(
+    dir: &Path,
+    hidden: bool,
+    filter: &str,
+    sort: Sort,
+) -> io::Result<Vec<Entry>> {
+    let mut items = entries(dir, hidden)?;
+    if !filter.is_empty() {
+        let needle = filter.to_lowercase();
+        items.retain(|e| e.label.to_lowercase().contains(&needle));
+    }
+    if !matches!(sort, Sort::Name) {
+        sort.apply(&mut items);
+    }
+    Ok(items)
 }
 
 fn validate_name(name: &str) -> io::Result<()> {
@@ -237,12 +259,14 @@ pub enum Mode {
     Help(u16),
     Prompt(Input, String),
     Trash(Vec<Entry>),
+    Places(crate::navigation::Places),
 }
 
 pub struct App {
     pub clipboard: Option<crate::transfer::Clipboard>,
     pub dir: PathBuf,
-    directory: File,
+    pub(crate) directory: Arc<File>,
+    pub navigation: crate::navigation::Navigation,
     pub items: Vec<Entry>,
     pub parent: Vec<Entry>,
     pub cursor: ListState,
@@ -260,7 +284,8 @@ impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
             clipboard: None,
-            directory: open_directory(&dir)?,
+            directory: Arc::new(open_directory(&dir)?),
+            navigation: Default::default(),
             dir: dir.clone(),
             items: vec![],
             parent: vec![],
@@ -279,22 +304,16 @@ impl App {
     }
 
     // Replace the snapshot only after the new directory has been read successfully.
-    fn load(
+    pub(crate) fn load_snapshot(
         &mut self,
         dir: PathBuf,
         focus: Option<&Path>,
         hidden: bool,
         filter: &str,
+        expected: Option<(u64, u64)>,
     ) -> io::Result<()> {
         let directory = open_directory(&dir)?;
-        let mut items = entries(&dir, hidden)?;
-        if !filter.is_empty() {
-            let needle = filter.to_lowercase();
-            items.retain(|e| e.label.to_lowercase().contains(&needle));
-        }
-        if !matches!(self.sort, Sort::Name) {
-            self.sort.apply(&mut items);
-        }
+        let items = read_items(&dir, hidden, filter, self.sort)?;
         let parent = dir
             .parent()
             .and_then(|p| entries(p, hidden).ok())
@@ -302,12 +321,17 @@ impl App {
         let row = focus
             .and_then(|path| items.iter().position(|item| item.path == path))
             .unwrap_or(0);
+        let meta = directory.metadata()?;
+        let id = (meta.dev(), meta.ino());
+        if expected.is_some_and(|want| want != id) || directory_id(&dir)? != id {
+            return Err(io::Error::other("directory changed; refresh first"));
+        }
         self.parent_cursor =
             ListState::default().with_selected(parent.iter().position(|item| item.path == dir));
         self.parent = parent;
         self.filter = filter.into();
         self.hidden = hidden;
-        self.directory = directory;
+        self.directory = Arc::new(directory);
         self.dir = dir;
         self.items = items;
         self.marked.clear();
@@ -338,7 +362,10 @@ impl App {
         if count == 0 {
             return;
         }
-        let index = self.cursor.selected().unwrap_or(0);
+        let Some(index) = self.cursor.selected() else {
+            self.select(if next { 0 } else { count - 1 });
+            return;
+        };
         self.select(if next {
             (index + 1) % count
         } else {
@@ -347,6 +374,7 @@ impl App {
     }
 
     pub fn enter(&mut self) -> io::Result<()> {
+        self.check_dir()?;
         if let Some(item) = self.current() {
             item.check()?;
             if item.directory || item.path.is_dir() {
@@ -365,6 +393,9 @@ impl App {
     }
 
     pub fn refresh(&mut self, hidden: bool) -> io::Result<()> {
+        if hidden != self.hidden {
+            self.check_dir()?;
+        }
         let old = self.current().map(|item| item.path.clone());
         self.marked.clear();
         self.load(
@@ -381,6 +412,7 @@ impl App {
     }
 
     pub fn cycle_sort(&mut self) -> io::Result<()> {
+        self.check_dir()?;
         let previous = self.sort;
         self.sort = match previous {
             Sort::Name => Sort::Size,
@@ -420,7 +452,10 @@ impl App {
             self.check_dir()?;
         }
         let action = match input {
-            Input::Filter => return self.load(self.dir.clone(), None, self.hidden, name),
+            Input::Filter => {
+                self.check_dir()?;
+                return self.load(self.dir.clone(), None, self.hidden, name);
+            }
             Input::Jump => return self.load(dest.canonicalize()?, None, self.hidden, ""),
             Input::File => {
                 File::create_new(&dest)?;

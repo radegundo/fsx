@@ -11,9 +11,10 @@ use ratatui::{
 
 mod fsx_func;
 mod launch;
+mod navigation;
 mod session;
 mod transfer;
-use fsx_func::{App, Entry, Input, Mode, escaped};
+use fsx_func::{App, Entry, Input, Mode};
 use session::Session;
 
 fn main() -> color_eyre::Result<()> {
@@ -47,6 +48,13 @@ y/x  Copy/cut selection
 p    Paste into this folder
 u    Clear marks + clipboard
 D    Trash · only y confirms
+t/w  New/close tab
+[ ]  Prev/next tab
+\\    Split · Tab focus
+b s  Swap panes
+- +  Back/forward
+B    Bookmark folder
+b    Places · d remove
 q    Quit · Esc cancels";
 
 impl App {
@@ -61,6 +69,11 @@ impl App {
             };
             let key = match event {
                 Event::Key(key) => key,
+                Event::Resize(..) | Event::Paste(_) if matches!(self.mode, Mode::Places(_)) => {
+                    self.mode = Mode::Browse;
+                    self.message = "Places cancelled".into();
+                    continue;
+                }
                 Event::Resize(..) | Event::Paste(_) if matches!(self.mode, Mode::Trash(_)) => {
                     self.mode = Mode::Browse;
                     self.message = "Trash cancelled".into();
@@ -107,7 +120,7 @@ impl App {
                     continue;
                 }
             }
-            match self.handle(key) {
+            match self.handle(key, area) {
                 Ok(true) => return Ok(()),
                 Ok(false) => (),
                 Err(error) => self.message = format!("Error: {error}"),
@@ -115,9 +128,10 @@ impl App {
         }
     }
 
-    fn handle(&mut self, key: KeyEvent) -> io::Result<bool> {
+    fn handle(&mut self, key: KeyEvent, area: Rect) -> io::Result<bool> {
         use KeyCode::*;
         match mem::replace(&mut self.mode, Mode::Browse) {
+            Mode::Places(places) => self.places_key(places, key, area)?,
             Mode::Help(offset) => match key.code {
                 Char('j') | Down => {
                     self.mode = Mode::Help((offset + 1).min(HELP.lines().count() as u16 - 1))
@@ -157,6 +171,7 @@ impl App {
                     self.message = "Trash cancelled".into();
                 }
             }
+            Mode::Browse if self.navigation_key(key)? => (),
             Mode::Browse => match key.code {
                 Char('q') | Esc => return Ok(true),
                 Char('h') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -208,10 +223,7 @@ impl App {
             Constraint::Length(1),
         ])
         .areas(area);
-        let title = tail(
-            &escaped(self.dir.as_os_str()),
-            header.width.saturating_sub(6),
-        );
+        let title = self.navigation_title(area);
         frame.render_widget(
             Line::from(vec![
                 Span::styled(" FSX ", Style::new().black().on_cyan().bold()),
@@ -219,6 +231,10 @@ impl App {
             ]),
             header,
         );
+        if let Mode::Places(places) = &self.mode {
+            places.render(frame, body, status, keys);
+            return;
+        }
         if let Mode::Help(offset) = self.mode {
             let block = Block::bordered().cyan().title(" Shortcuts ");
             frame.render_widget(Paragraph::new(HELP).block(block).scroll((offset, 0)), body);
@@ -245,12 +261,14 @@ impl App {
             frame.render_widget(Paragraph::new(msg).black().on_light_red(), status);
             return;
         }
-        let [left, center, right] = Layout::horizontal([
-            Constraint::Percentage(if body.width >= 90 { 20 } else { 0 }),
-            Constraint::Fill(1),
-            Constraint::Percentage(if body.width >= 58 { 42 } else { 0 }),
-        ])
-        .areas(body);
+        let [left, center, right] = self.split_areas(frame, body).unwrap_or_else(|| {
+            Layout::horizontal([
+                Constraint::Percentage(if body.width >= 90 { 20 } else { 0 }),
+                Constraint::Fill(1),
+                Constraint::Percentage(if body.width >= 58 { 42 } else { 0 }),
+            ])
+            .areas(body)
+        });
         if left.width > 0 {
             listing(
                 frame,
@@ -259,6 +277,7 @@ impl App {
                 &self.parent,
                 &mut self.parent_cursor,
                 None,
+                false,
             );
         }
         let label = format!(
@@ -279,6 +298,7 @@ impl App {
             &self.items,
             &mut self.cursor,
             Some(&self.marked),
+            true,
         );
         if right.width > 0 {
             let title = self
@@ -306,7 +326,7 @@ impl App {
                 let visible = tail(&text, status.width);
                 (visible, " Enter apply · Esc cancel")
             }
-            Mode::Help(_) | Mode::Trash(_) => return,
+            Mode::Help(_) | Mode::Trash(_) | Mode::Places(_) => return,
             Mode::Browse => {
                 let info = if self.message.is_empty() {
                     format!(
@@ -315,16 +335,19 @@ impl App {
                             .as_ref()
                             .map_or_else(String::new, |c| format!("{} · ", c.label())),
                         self.marked.len(),
-                        self.current()
-                            .map_or("No visible entries", |entry| &entry.label)
+                        self.current().map_or_else(
+                            || if self.items.is_empty() {
+                                "No visible entries"
+                            } else {
+                                "Select with ↑↓"
+                            },
+                            |entry| entry.label.as_str(),
+                        )
                     )
                 } else {
                     format!(" {}", self.message)
                 };
-                (
-                    info,
-                    " ? help  q quit  / filter  g jump  s sort  Space mark  y/x/p copy/cut/paste  D Trash",
-                )
+                (info, self.navigation_hints())
             }
         };
         frame.render_widget(Paragraph::new(info).light_cyan(), status);
@@ -375,6 +398,7 @@ fn listing(
     items: &[Entry],
     state: &mut ListState,
     marked: Option<&std::collections::BTreeSet<PathBuf>>,
+    active: bool,
 ) {
     // Build widgets only for the visible window, keeping the logical cursor
     // in the complete snapshot across both scrolling and terminal resizes.
@@ -408,11 +432,7 @@ fn listing(
             row
         }
     });
-    let border = if marked.is_some() {
-        Color::Cyan
-    } else {
-        Color::DarkGray
-    };
+    let border = if active { Color::Cyan } else { Color::DarkGray };
     let list = List::new(rows)
         .block(
             Block::bordered()
@@ -420,7 +440,7 @@ fn listing(
                 .border_style(Style::default().fg(border)),
         )
         .highlight_symbol("›")
-        .highlight_style(if marked.is_some() {
+        .highlight_style(if active {
             Style::new().black().on_light_cyan().bold()
         } else {
             Style::new().on_dark_gray()
