@@ -69,6 +69,7 @@ class TerminalSafety(unittest.TestCase):
                 })
             finally:
                 os._exit(127)
+        self.child = child
         status = None
         output = bytearray()
         sent = False
@@ -489,6 +490,52 @@ class TerminalSafety(unittest.TestCase):
         self.drive((b'Anew', size(2, 8), b'\r', size(24, 90), b'aok\rq'))
         self.assertFalse((self.folder / 'new').exists())
         self.assertTrue((self.folder / 'ok').is_file())
+
+
+    def test_session_missing_tools(self):
+        for key in [b'e', b'o']:
+            output = self.drive(key + b'q', env={'PATH': str(self.base), 'EDITOR': 'gone'})
+            self.assertIn('launch', screen_rows(output)[22])
+
+    def test_session_editor(self):
+        path = self.note.rename(self.folder / 'two words;touch unintended')
+        editor = self.base / 'test editor'
+        editor.write_text("""#!/bin/sh
+[ "$#" = 1 ] || exit 3
+stty -a | grep -q ' icanon' || exit 4
+printf edited > "$1"
+stty -echo
+""")
+        editor.chmod(0o700)
+        output = self.drive((b'e', lambda _: None, b'afresh\rq'), env={'EDITOR': str(editor)})
+        self.assertEqual(path.read_bytes(), b'edited')
+        self.assertIn(b'edited', output)
+        self.assertFalse((self.folder / 'unintended').exists())
+        self.assertTrue((self.folder / 'fresh').is_file())
+        self.assertGreaterEqual(output.count(b'\x1b[?1049h'), 2)
+        self.assertGreaterEqual(output.count(b'\x1b[?1049l'), 2)
+
+    def test_session_opener_failure(self):
+        opener = self.base / 'xdg-open'
+        opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/argument"\nexit 9\n')
+        opener.chmod(0o700)
+        output = self.drive((b'o', lambda _: None, b'q'), env={'PATH': str(self.base)})
+        self.assertEqual((self.base / 'argument').read_text(), str(self.note))
+        self.assertIn('exit status: 9', screen_rows(output)[22])
+
+    def test_session_ctrl_c(self):
+        self.drive(b'Awork\x03')
+        self.assertEqual(list(self.folder.iterdir()), [self.note])
+
+    def test_session_sigterm(self):
+        self.drive((b'Awork', lambda fd: os.kill(self.child, signal.SIGTERM)))
+        self.assertFalse((self.folder / 'work').exists())
+
+    def test_session_bracketed_paste(self):
+        output = self.drive(b'\x1b[200~Dy\x1b[201~q')
+        self.assertIn(b'\x1b[?2004h', output)
+        self.assertIn(b'\x1b[?2004l', output)
+        self.assertEqual(self.note.read_bytes(), b'keep me')
 
 
 if __name__ == '__main__':

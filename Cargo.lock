@@ -281,6 +281,7 @@ dependencies = [
  "crossterm 0.29.0",
  "ratatui",
  "rustix 1.0.8",
+ "signal-hook",
 ]
 
 [[package]]

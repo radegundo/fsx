@@ -1,0 +1,117 @@
+//! Own the terminal for one invocation, including excursions to external programs.
+use crate::fsx_func::App;
+use crossterm::{
+    cursor::Show,
+    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event},
+    execute,
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+};
+use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
+use rustix::termios::{OptionalActions, Termios, tcgetattr, tcsetattr};
+use signal_hook::{
+    consts::{SIGHUP, SIGINT, SIGTERM},
+    flag,
+};
+use std::{
+    env, io,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+pub struct Session {
+    original: Termios,
+    stop: Arc<AtomicBool>,
+}
+
+impl Session {
+    pub fn new() -> io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        for signal in [SIGHUP, SIGINT, SIGTERM] {
+            flag::register(signal, stop.clone())?;
+        }
+        Ok(Self {
+            original: tcgetattr(io::stdin())?,
+            stop,
+        })
+    }
+
+    pub fn enter(&self) -> io::Result<DefaultTerminal> {
+        // A child may exit without restoring its own terminal settings.
+        tcsetattr(io::stdin(), OptionalActions::Now, &self.original)?;
+        enable_raw_mode()?;
+        execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+        Terminal::new(CrosstermBackend::new(io::stdout()))
+    }
+
+    fn leave(&self) -> io::Result<()> {
+        let raw = disable_raw_mode();
+        let screen = execute!(
+            io::stdout(),
+            DisableBracketedPaste,
+            Show,
+            LeaveAlternateScreen
+        );
+        tcsetattr(io::stdin(), OptionalActions::Now, &self.original)?;
+        raw.and(screen)
+    }
+
+    pub fn next_event(&self) -> io::Result<Option<Event>> {
+        while !self.stop.load(Ordering::Relaxed) {
+            if event::poll(Duration::from_millis(200))? {
+                return event::read().map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn launch(
+        &self,
+        app: &mut App,
+        terminal: &mut DefaultTerminal,
+        edit: bool,
+    ) -> io::Result<()> {
+        let Some(item) = app.current() else {
+            app.message = "No file selected".into();
+            return Ok(());
+        };
+        if let Err(e) = app.check_dir().and_then(|_| item.check()) {
+            app.message = format!("Cannot launch: {e}");
+            return Ok(());
+        }
+        if !item.path.is_file() {
+            app.message = "Select a regular file".into();
+            return Ok(());
+        }
+        let program = if edit {
+            ["VISUAL", "EDITOR"]
+                .into_iter()
+                .filter_map(env::var_os)
+                .find(|name| !name.is_empty())
+                .unwrap_or_else(|| "vi".into())
+        } else {
+            "xdg-open".into()
+        };
+        self.leave()?;
+        let result = Command::new(program).arg(&item.path).status();
+        *terminal = self.enter()?;
+        app.message = match result {
+            Ok(status) if status.success() => "Returned to FSX".into(),
+            Ok(status) => format!("Program failed: {status}"),
+            Err(e) => format!("Cannot launch program: {e}"),
+        };
+        if let Err(e) = app.refresh(app.hidden) {
+            app.message.push_str(&format!(" · refresh failed: {e}"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.leave();
+    }
+}

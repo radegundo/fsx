@@ -1,6 +1,6 @@
 use std::{env, io, mem, path::PathBuf};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{Constraint, Layout, Rect},
@@ -10,8 +10,10 @@ use ratatui::{
 };
 
 mod fsx_func;
+mod session;
 mod transfer;
 use fsx_func::{App, Entry, Input, Mode, escaped};
+use session::Session;
 
 fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
@@ -20,10 +22,9 @@ fn main() -> color_eyre::Result<()> {
         .nth(1)
         .map_or(cwd.clone(), |dir| cwd.join(dir));
     let mut app = App::new(start.canonicalize()?)?;
-    let mut terminal = ratatui::init();
-    let result = app.run(&mut terminal);
-    ratatui::restore();
-    Ok(result?)
+    let session = Session::new()?;
+    let mut terminal = session.enter()?;
+    Ok(app.run(&mut terminal, &session)?)
 }
 
 fn compact(area: Rect) -> bool {
@@ -34,6 +35,7 @@ const HELP: &str = "j/k  Down/up · ↓/↑
 h    Parent · ←/Backspace
 l    Enter folder · →/Enter
 Home/End  First/last
+e/o  Edit/open file
 g    Go to directory
 /    Filter · blank clears
 s    Name/size/modified
@@ -49,17 +51,20 @@ D    Trash · only y confirms
 q    Quit · Esc cancels";
 
 impl App {
-    fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+    fn run(&mut self, terminal: &mut DefaultTerminal, session: &Session) -> io::Result<()> {
         loop {
             let area = terminal.draw(|frame| self.render(frame))?.area;
             if compact(area) {
                 self.mode = Mode::Browse;
             }
-            let key = match event::read()? {
+            let Some(event) = session.next_event()? else {
+                return Ok(());
+            };
+            let key = match event {
                 Event::Key(key) => key,
-                Event::Resize(..) if matches!(self.mode, Mode::Trash(_)) => {
+                Event::Resize(..) | Event::Paste(_) if matches!(self.mode, Mode::Trash(_)) => {
                     self.mode = Mode::Browse;
-                    self.message = "Resize cancelled Trash".into();
+                    self.message = "Trash cancelled".into();
                     continue;
                 }
                 _ => continue,
@@ -90,6 +95,19 @@ impl App {
                 }
             }
             self.message.clear();
+            if matches!(self.mode, Mode::Browse) {
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL)
+                    && key.code != KeyCode::Char('h')
+                {
+                    continue;
+                }
+                if matches!(key.code, KeyCode::Char('e' | 'o')) {
+                    session.launch(self, terminal, key.code == KeyCode::Char('e'))?;
+                    continue;
+                }
+            }
             match self.handle(key) {
                 Ok(true) => return Ok(()),
                 Ok(false) => (),
