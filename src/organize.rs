@@ -13,6 +13,15 @@ pub struct State {
     undo: Option<Batch>,
 }
 
+impl State {
+    pub fn active(&self) -> bool {
+        self.dialog.is_some()
+    }
+    pub fn has_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+}
+
 enum Dialog {
     Range(usize),
     Glob(String),

@@ -6,9 +6,10 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, List, ListItem, ListState, Paragraph},
+    widgets::{Block, List, ListState, Paragraph},
 };
 
+mod commands;
 mod finder;
 mod fsx_func;
 mod inspect;
@@ -34,42 +35,6 @@ fn main() -> color_eyre::Result<()> {
 fn compact(area: Rect) -> bool {
     area.height < 6 || area.width < 28
 }
-
-const HELP: &str = "j/k  Down/up · ↓/↑
-h    Parent · ←/Backspace
-l    Enter folder · →/Enter
-Home/End  First/last
-e/o  Edit/open file
-V    Text/hex viewer
-I    Properties
-z    Folder disk usage
-g    Go to directory
-/    Filter · blank clears
-f/F  Find name/text
-s    Name/size/modified
-.    Toggle hidden
-r    Refresh · F5
-a/A  New file/folder
-R    Rename current
-Space  Mark and advance
-* / i  Mark all / invert
-v / m  Range / glob marks
-M / U  Batch rename / undo
-y/x  Copy/cut selection
-p    Paste into this folder
-P    Review transfer
-C    Duplicate current
-J    Transfer history
-u    Clear marks + clipboard
-D    Trash · only y confirms
-t/w  New/close tab
-[ ]  Prev/next tab
-\\    Split · Tab focus
-b s  Swap panes
-- +  Back/forward
-B    Bookmark folder
-b    Places · d remove
-q    Quit · Esc cancels";
 
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal, session: &Session) -> io::Result<()> {
@@ -130,7 +95,10 @@ impl App {
             }
             // Never act on a destructive prompt that was not visible.
             if compact(area) {
-                if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+                if key.kind == KeyEventKind::Press
+                    && key.modifiers.is_empty()
+                    && matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
+                {
                     return Ok(());
                 }
                 continue;
@@ -149,21 +117,17 @@ impl App {
                 }
             }
             self.message.clear();
-            if matches!(self.mode, Mode::Browse) && self.organize_key(key, area) {
+            // A range or rename review owns its raw input, even repeats.
+            // Only a Browse action (direct or from the palette) can open a tool.
+            if self.organize.active() {
+                self.organize_key(key, area);
                 continue;
             }
+            let Some(key) = self.command_key(key, area) else {
+                continue;
+            };
             if matches!(self.mode, Mode::Browse) {
-                if key
-                    .modifiers
-                    .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL)
-                    && key.code != KeyCode::Char('h')
-                {
-                    continue;
-                }
-                if transfers::shortcut(&Event::Key(key)) {
-                    if self.transfer_event(Event::Key(key), area, terminal, session)? {
-                        return Ok(());
-                    }
+                if self.organize_key(key, area) {
                     continue;
                 }
                 // Restoring a stale pane deliberately leaves no row selected.
@@ -173,6 +137,12 @@ impl App {
                     && matches!(key.code, KeyCode::Char('V' | 'I' | 'z' | 'C'))
                 {
                     self.message = "Entry changed · reselect with ↑↓".into();
+                    continue;
+                }
+                if transfers::shortcut(&Event::Key(key)) {
+                    if self.transfer_event(Event::Key(key), area, terminal, session)? {
+                        return Ok(());
+                    }
                     continue;
                 }
                 if let Some(view) = inspect::Inspect::open(self, key) {
@@ -196,32 +166,12 @@ impl App {
         use KeyCode::*;
         match mem::replace(&mut self.mode, Mode::Browse) {
             Mode::Places(places) => self.places_key(places, key, area)?,
-            Mode::Help(offset) => match key.code {
-                Char('j') | Down => {
-                    self.mode = Mode::Help((offset + 1).min(HELP.lines().count() as u16 - 1))
-                }
-                Char('k') | Up => self.mode = Mode::Help(offset.saturating_sub(1)),
-                _ => (),
-            },
+            Mode::Commands(_) | Mode::Help(_) => (), // consumed by command_key
             Mode::Prompt(input, mut name) => match key.code {
                 Esc => (),
                 Enter => self.submit(input, &name)?,
                 _ => {
-                    match key.code {
-                        Backspace => {
-                            name.pop();
-                        }
-                        Char(ch)
-                            if !ch.is_control()
-                                && name.len() < 4096
-                                && !key
-                                    .modifiers
-                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                        {
-                            name.push(ch)
-                        }
-                        _ => (),
-                    }
+                    self.edit_prompt(input, &mut name, key.code);
                     self.mode = Mode::Prompt(input, name);
                 }
             },
@@ -248,6 +198,7 @@ impl App {
                 {
                     self.finder = Some(finder::Finder::new(key.code == Char('F')));
                 }
+                Char(':') => self.mode = Mode::Commands(0),
                 Char('?') => self.mode = Mode::Help(0),
                 Char('/') => self.mode = Mode::Prompt(Input::Filter, String::new()),
                 Char('g') => self.mode = Mode::Prompt(Input::Jump, String::new()),
@@ -302,6 +253,10 @@ impl App {
             view.draw(frame);
             return;
         }
+        if let Mode::Commands(index) | Mode::Help(index) = self.mode {
+            self.commands.draw(self, frame, usize::from(index));
+            return;
+        }
         let [header, body, status, keys] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
@@ -319,17 +274,6 @@ impl App {
         );
         if let Mode::Places(places) = &self.mode {
             places.render(frame, body, status, keys);
-            return;
-        }
-        if let Mode::Help(offset) = self.mode {
-            let block = Block::bordered().cyan().title(" Shortcuts ");
-            frame.render_widget(Paragraph::new(HELP).block(block).scroll((offset, 0)), body);
-            frame.render_widget(
-                Paragraph::new(" ↑↓ scroll · other: close")
-                    .black()
-                    .on_cyan(),
-                keys,
-            );
             return;
         }
         if let Mode::Trash(items) = &self.mode {
@@ -374,7 +318,7 @@ impl App {
             if self.filter.is_empty() {
                 String::new()
             } else {
-                format!(" /{}", self.filter)
+                format!(" /{}", self.filter.escape_debug())
             }
         );
         listing(
@@ -399,45 +343,14 @@ impl App {
                 right,
             );
         }
-        let (info, legend) = match &self.mode {
-            Mode::Prompt(input, name) => {
-                let prompt = match input {
-                    Input::Filter => "Filter",
-                    Input::Jump => "Go to",
-                    Input::File => "New file",
-                    Input::Folder => "New folder",
-                    Input::Rename => "Rename current to",
-                };
-                let text = format!(" {prompt}: {name}▏");
-                let visible = tail(&text, status.width);
-                (visible, " Enter apply · Esc cancel")
-            }
-            Mode::Help(_) | Mode::Trash(_) | Mode::Places(_) => return,
-            Mode::Browse => {
-                let info = if self.message.is_empty() {
-                    format!(
-                        " {}{} marked · {}",
-                        self.clipboard
-                            .as_ref()
-                            .map_or_else(String::new, |c| format!("{} · ", c.label())),
-                        self.marked.len(),
-                        self.current().map_or_else(
-                            || if self.items.is_empty() {
-                                "No visible entries"
-                            } else {
-                                "Select with ↑↓"
-                            },
-                            |entry| entry.label.as_str(),
-                        )
-                    )
-                } else {
-                    format!(" {}", self.message)
-                };
-                (info, self.navigation_hints())
-            }
-        };
-        frame.render_widget(Paragraph::new(info).light_cyan(), status);
-        frame.render_widget(Paragraph::new(legend).black().on_gray(), keys);
+        match &self.mode {
+            Mode::Prompt(input, name) => self
+                .commands
+                .editor
+                .render(*input, name, frame, status, keys),
+            Mode::Browse => commands::footer(self, frame, status, keys),
+            _ => (),
+        }
     }
 }
 
@@ -499,15 +412,7 @@ fn listing(
     let mut visible = ListState::default().with_selected(state.selected().map(|i| i - start));
     let rows = items.iter().skip(start).take(height).map(|item| {
         let selected = marked.is_some_and(|set| set.contains(&item.path));
-        let prefix = if selected { "* " } else { "  " };
-        let suffix = if item.directory {
-            "/"
-        } else if item.link {
-            "@"
-        } else {
-            ""
-        };
-        let row = ListItem::new(format!("{prefix}{}{suffix}", item.label));
+        let row = commands::row(item, selected, area.width);
         if selected {
             row.yellow().bold()
         } else if item.directory {

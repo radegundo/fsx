@@ -21,7 +21,8 @@ pub struct Entry {
     pub directory: bool,
     pub link: bool,
     identity: Option<Identity>,
-    size: u64,
+    pub(crate) regular: bool,
+    pub(crate) size: u64,
     modified: Option<std::time::SystemTime>,
 }
 
@@ -68,6 +69,7 @@ impl Entry {
             directory: meta.as_ref().is_some_and(Metadata::is_dir),
             link: meta.as_ref().is_some_and(Metadata::is_symlink),
             identity: meta.as_ref().map(identity),
+            regular: meta.as_ref().is_some_and(Metadata::is_file),
             size: meta.as_ref().map_or(0, Metadata::len),
             modified: meta.and_then(|m| m.modified().ok()),
             path,
@@ -268,6 +270,7 @@ pub enum Input {
 pub enum Mode {
     Browse,
     Help(u16),
+    Commands(u16),
     Prompt(Input, String),
     Trash(Vec<Entry>),
     Places(crate::navigation::Places),
@@ -291,6 +294,7 @@ pub struct App {
     pub filter: String,
     pub sort: Sort,
     pub mode: Mode,
+    pub commands: crate::commands::Commands,
     pub message: String,
     pub preview: String,
 }
@@ -315,6 +319,7 @@ impl App {
             filter: String::new(),
             sort: Sort::Name,
             mode: Mode::Browse,
+            commands: Default::default(),
             message: String::new(),
             preview: String::new(),
         };

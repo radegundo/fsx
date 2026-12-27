@@ -397,12 +397,8 @@ impl App {
         badge + &tail(&escaped(self.dir.as_os_str()), remain)
     }
 
-    pub fn navigation_hints(&self) -> &'static str {
-        if self.navigation.pair.split {
-            " Tab focus  \\ hide  b s swap  [ ] tabs  y/x/p copy/cut/paste  -/+ history  ? help"
-        } else {
-            " ? help  t tab  \\ split  b places  / filter  g jump  s sort  Space mark  q quit"
-        }
+    pub fn split_visible(&self, area: Rect) -> bool {
+        self.navigation.pair.split && area.width >= SPLIT_WIDTH && area.height >= 7
     }
 
     // Two directory columns replace parent/preview only when both can fit.
