@@ -20,7 +20,10 @@ pub fn start() -> io::Result<Option<App>> {
                  --select PATH   Show an entry in its parent, without opening it.\n\
                  -h, --help      Show this help.\n\
                  -V, --version   Show the package version.\n\n\
-                 In FSX: ? for shortcuts, q to quit."
+                 In FSX: ? for shortcuts, : for commands, q to quit.\n\
+                 t new tab, \\ split, Tab focus, b places, f/F find name/text.\n\
+                 V view, I properties, z usage, M batch rename, U undo batch.\n\
+                 y/x stage copy/cut, P review, p direct paste, D review Trash."
             )?;
             return Ok(None);
         }
