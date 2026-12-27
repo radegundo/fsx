@@ -84,16 +84,14 @@ impl Entry {
             .arg("--")
             .arg(&self.path)
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
             .map_err(|e| io::Error::other(format!("cannot run gio trash: {e}")))?;
-        if result.status.success() {
+        if result.success() {
             Ok(())
         } else {
-            let message = String::from_utf8_lossy(&result.stderr);
-            Err(io::Error::other(format!(
-                "Trash failed: {}",
-                message.trim().escape_debug()
-            )))
+            Err(io::Error::other(format!("gio trash failed ({result})")))
         }
     }
 }
@@ -384,10 +382,12 @@ impl App {
                 }
             }
         }
-        self.refresh(self.hidden)?;
         self.message = format!("Trashed {done}/{}", items.len());
         if let Some(error) = failure {
             self.message.push_str(&format!(" · {error}"));
+        }
+        if let Err(e) = self.refresh(self.hidden) {
+            self.message.push_str(&format!(" · refresh failed: {e}"));
         }
         Ok(())
     }

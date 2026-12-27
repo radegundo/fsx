@@ -339,5 +339,54 @@ class TerminalSafety(unittest.TestCase):
         self.assertEqual(list(dest.iterdir()), [])
 
 
+    def test_trash_clipped_name(self):
+        item = self.note.rename(self.folder / ('x' * 75))
+        self.drive(b'Dyq', cols=42)
+        self.assertEqual(item.read_bytes(), b'keep me')
+
+    def test_trash_too_many_rows(self):
+        for i in range(8):
+            (self.folder / str(i)).touch()
+        self.drive(b'         Dyq', rows=7)
+        self.assertEqual(len(list(self.folder.iterdir())), 9)
+
+    def test_trash_resize_cancels(self):
+        def resize(fd):
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 18, 60, 0, 0))
+        self.drive((b'D', resize, b'yq'))
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+
+    def test_trash_stale(self):
+        def replace(_):
+            self.note.rename(self.base / 'saved')
+            self.note.write_bytes(b'changed')
+        self.drive((b'D', replace, b'yq'))
+        self.assertEqual(self.note.read_bytes(), b'changed')
+
+    def test_trash_no_gio(self):
+        output = self.drive(b'Dyq', env={'PATH': str(self.base)})
+        self.assertIn('cannot run gio', screen_rows(output)[22])
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+
+    @unittest.skipUnless(Path('/usr/bin/gio').exists(), 'requires GIO trash')
+    def test_trash_multiple_after_cancel(self):
+        (self.folder / 'two, three').write_text('2')
+        self.drive(b'  D\rDyq')
+        self.assertEqual(list(self.folder.iterdir()), [])
+        trash = self.base / 'share/Trash/files'
+        self.assertEqual((trash / 'note').read_bytes(), b'keep me')
+        self.assertEqual((trash / 'two, three').read_text(), '2')
+
+    @unittest.skipUnless(Path('/usr/bin/gio').exists(), 'requires GIO trash')
+    def test_trash_scope(self):
+        for name in ['a', 'b']:
+            (self.folder / name).mkdir()
+            (self.folder / name / 'note').write_text(name)
+        self.drive(b'l hjlDyq')
+        self.assertEqual((self.folder / 'a/note').read_text(), 'a')
+        self.assertFalse((self.folder / 'b/note').exists())
+        self.assertEqual((self.base / 'share/Trash/files/note').read_text(), 'b')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

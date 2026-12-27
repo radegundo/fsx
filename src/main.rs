@@ -27,7 +27,7 @@ fn main() -> color_eyre::Result<()> {
 }
 
 fn compact(area: Rect) -> bool {
-    area.height < 5 || area.width < 18
+    area.height < 6 || area.width < 28
 }
 
 impl App {
@@ -37,8 +37,14 @@ impl App {
             if compact(area) {
                 self.mode = Mode::Browse;
             }
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let key = match event::read()? {
+                Event::Key(key) => key,
+                Event::Resize(..) if matches!(self.mode, Mode::Trash(_)) => {
+                    self.mode = Mode::Browse;
+                    self.message = "Resize cancelled Trash".into();
+                    continue;
+                }
+                _ => continue,
             };
             if key.kind == KeyEventKind::Release {
                 continue;
@@ -52,6 +58,18 @@ impl App {
                     return Ok(());
                 }
                 continue;
+            }
+            // SIGWINCH can arrive after a key has already been queued.
+            if terminal.size()? != area.as_size() {
+                self.mode = Mode::Browse;
+                continue;
+            }
+            if let Mode::Trash(items) = &self.mode {
+                if !trash_fits(items, area) {
+                    self.mode = Mode::Browse;
+                    self.message = "Trash cancelled · enlarge window or select fewer items".into();
+                    continue;
+                }
             }
             self.message.clear();
             match self.handle(key) {
@@ -148,6 +166,21 @@ impl App {
             ]),
             header,
         );
+        if let Mode::Trash(items) = &self.mode {
+            let fits = trash_fits(items, area);
+            let block = Block::bordered()
+                .red()
+                .title(format!(" Trash {}? ", items.len()));
+            let list = List::new(items.iter().map(|t| format!(" \"{}\"", t.label))).block(block);
+            frame.render_widget(list, body);
+            let msg = if fits {
+                " y confirm · other: cancel"
+            } else {
+                " Blocked: names do not fit"
+            };
+            frame.render_widget(Paragraph::new(msg).black().on_light_red(), status);
+            return;
+        }
         let [left, center, right] = Layout::horizontal([
             Constraint::Percentage(if body.width >= 90 { 20 } else { 0 }),
             Constraint::Fill(1),
@@ -199,18 +232,7 @@ impl App {
                 };
                 (format!(" {prompt}: {name}▏"), " Enter apply · Esc cancel")
             }
-            Mode::Trash(targets) => (
-                format!(
-                    " Trash {}: {}",
-                    targets.len(),
-                    targets
-                        .iter()
-                        .map(|t| t.label.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                " y confirm · any other key cancels",
-            ),
+            Mode::Trash(_) => return,
             Mode::Browse => {
                 let info = if self.message.is_empty() {
                     format!(
@@ -231,13 +253,17 @@ impl App {
                 )
             }
         };
-        let color = match self.mode {
-            Mode::Trash(_) => Color::LightRed,
-            _ => Color::LightCyan,
-        };
-        frame.render_widget(Paragraph::new(info).fg(color), status);
+        frame.render_widget(Paragraph::new(info).light_cyan(), status);
         frame.render_widget(Paragraph::new(legend).black().on_gray(), keys);
     }
+}
+
+fn trash_fits(items: &[Entry], area: Rect) -> bool {
+    // Header, status, key bar and two border rows are unavailable.
+    items.len() + 5 <= usize::from(area.height)
+        && items
+            .iter()
+            .all(|t| Line::from(t.label.as_str()).width() + 5 <= usize::from(area.width))
 }
 
 fn listing(
