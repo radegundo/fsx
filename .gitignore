@@ -1,1 +1,13 @@
+# Local builds and coverage
 /target/
+*.profraw
+
+# Developer preferences
+/.vscode/
+/.idea/
+.DS_Store
+
+# Python PTY tests
+__pycache__/
+*.py[cod]
+.venv/

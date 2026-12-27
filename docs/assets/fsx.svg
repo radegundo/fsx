@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="394" height="132" viewBox="0 0 394 132" role="img" aria-labelledby="title">
+  <title id="title">FSX</title>
+  <rect width="394" height="132" rx="25" fill="#101524"/>
+  <path d="M26 44a10 10 0 0 1 10-10h26l12 12h37a10 10 0 0 1 10 10v33a10 10 0 0 1-10 10H36a10 10 0 0 1-10-10Z" fill="#328d98"/>
+  <path d="M26 60a8 8 0 0 1 8-8h79a8 8 0 0 1 8 8v29a10 10 0 0 1-10 10H36a10 10 0 0 1-10-10Z" fill="#77f4cf"/>
+  <path d="m47 65 12 10-12 10m22 0h24" stroke="#101524" fill="none" stroke-linejoin="round" stroke-width="6"/>
+  <g fill="#f1f5ff">
+    <path d="M150 35h49v12h-35v14h29v12h-29v24h-14Z"/>
+    <path d="M256 35v12h-33v13h25l10 10v17l-10 10h-39V85h35V72h-25l-10-10V45l10-10Z"/>
+    <path d="M266 35h16l13 21 13-21h16l-21 31 21 31h-16l-13-21-13 21h-16l21-31Z"/>
+  </g>
+  <path fill="#ffb876" d="M331 86h36v11h-36z"/>
+</svg>

@@ -1,0 +1,17 @@
+#!/bin/sh
+# From any directory: run the same checks against the release executable.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "$(id -u)" = 0 ]; then
+    printf '%s\n' 'Run as an ordinary user: the suite exercises permission failures.' >&2
+    exit 1
+fi
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+binary="${CARGO_TARGET_DIR:-target}/release/fsx"
+for suite in tests/*.py; do
+    printf '\n== %s ==\n' "$suite"
+    python3 -B "$suite" "$binary" -v
+done

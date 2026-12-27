@@ -1,0 +1,237 @@
+# FSX · field guide
+
+[Overview](../README.md) · [Keyboard](#keyboard) · [Kitty previews](#kitty-previews) · [Workflows](#workflows) · [Safety](#safety-and-limits)
+
+A keyboard-driven Linux file manager built with Rust, Ratatui and Crossterm.
+Browse the parent, current directory and preview side by side. Narrow terminals
+drop the side panes first. Press **:** to find a command, **?** for shortcuts and **q** to quit.
+
+## Build and run
+
+Tested on Linux x86-64 with Rust and Cargo 1.85.1 (edition 2024). Run these
+commands from the repository root in an interactive UTF-8 terminal:
+
+```sh
+cargo build --release --locked
+binary="${CARGO_TARGET_DIR:-$PWD/target}/release/fsx"
+"$binary" .                    # or pass another directory; default is the cwd
+"$binary" --select ./README.md  # focus a name in its parent; do not open it
+"$binary" --help                # also --version; neither needs a TTY
+```
+
+Use `--` before a directory beginning with a dash. `--select` accepts
+an existing named entry, including a hidden file, folder or broken link.
+It does not follow the final link. A bare file is not a directory argument.
+
+To install under a prefix without changing the system:
+
+```sh
+prefix="$HOME/.local"
+cargo install --path . --locked --root "$prefix"
+"$prefix/bin/fsx" .
+```
+
+Trash needs **gio** and a working Trash location. Opening files uses
+**xdg-open**. Editing uses the first non-empty **VISUAL** or **EDITOR**, then
+**vi**. Set it to one executable name or path, not a command with options.
+These tools are optional; missing programs produce a status message.
+
+## Keyboard
+
+| Keys | Action |
+| --- | --- |
+| `j` / `k`, ↓ / ↑ | Next / previous row; wrap at the ends |
+| Home / End, PgUp / PgDn | First / last row, page up / down |
+| `l`, →, Enter | Enter a directory, including a directory link |
+| `h`, ←, Backspace | Parent; refocus the folder just left when visible |
+| `g` | Jump to an absolute or relative directory; no shell expansion |
+| `/` | Filter displayed names by case-insensitive substring; submit blank to clear |
+| `s` | Cycle name, largest first, newest first; retain the focused path |
+| `.` | Toggle dotfiles |
+| `r`, F5 | Refresh after outside changes |
+| `e` / `o` | Edit / open the highlighted file; return after the program exits |
+| `a` / `A` | New empty file / folder |
+| `R` | Rename only the highlighted entry |
+| Space | Toggle a mark and advance |
+| `y` / `x` | Stage a copy / cut of marks, or the current entry if unmarked |
+| `p` | Paste into the directory being viewed, not the highlighted subfolder |
+| `u` | Clear marks and clipboard without changing files |
+| `D` | Review marked entries or the current entry for Trash |
+| `:` / `?` | Command palette / read-only shortcuts; Esc closes |
+| `q`, Esc | Quit when browsing; Esc cancels prompts. Ctrl+C exits FSX. |
+
+For example, mark two files with Space, press `y`, navigate to another
+directory and press `p`. The clipboard survives navigation; changing directory
+clears marks. Refreshing, sorting, changing the filter or toggling hidden entries
+also clears marks. A successful paste focuses the first pasted entry. Entering
+a folder, creating, renaming or successfully pasting clears the filter.
+
+In text prompts, type the value, use Backspace to edit and Enter to submit.
+File and folder names must be single components, not paths, blank names,
+controls, `.` or `..`. Native names are retained for operations; invalid bytes
+are shown as escapes. Bracketed terminal pastes are ignored, not run as keys.
+Below 28 columns or 6 rows, resize before interacting with files.
+
+## Kitty previews
+
+Start FSX directly in Kitty and highlight a `.png`, `.jpg`, `.jpeg`, `.webp`
+or `.gif` file. Extension matching ignores case. The right pane shows the
+first frame, fitted to the terminal cells, with the format and oriented pixel
+dimensions above it. Use `V` to inspect the file as bytes instead. In split
+view, press `\` to bring the preview pane back. Allow at least 58 columns and
+9 rows for pictures; 90 columns also leaves room for the parent pane.
+
+This works with `TERM=xterm-kitty`, outside tmux and GNU Screen. No image
+helper or remote control is required. Set `FSX_IMAGES=off` to skip decoding
+and avoid sending image data, for example when recording a session:
+
+```sh
+FSX_IMAGES=off fsx .
+```
+
+A single worker decodes a regular file pinned with Linux `openat2` and
+`/proc/self/fd`. It checks the selected entry again before display. The
+encoded input is limited to 16 MiB, each side to 8,192 pixels and the image
+to 24 million pixels. The decoder requests a 128 MiB allocation limit; this
+is not a process memory cap. A thumbnail is at most 768 pixels on its longest
+side. Unsupported files, failed checks and unavailable graphics fall back to
+the ordinary preview. Symlinks are not opened for image decoding.
+
+FSX sends only thumbnail pixels via the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/),
+not a file path or a shell command. It deletes its own placement before menus,
+file actions and exit. The listing is a snapshot: `r` refreshes changed files.
+
+## Workflows
+
+**Find a command.** Press `:` and type a shortcut or words from a description.
+Exact shortcuts are case-sensitive; other matches ignore case. Move with arrows
+or page keys, then Enter. A × means unavailable; the detail line explains why.
+This runs the same checked actions as Browse, not shell text. In read-only
+`?` help, use `j/k` or arrows to move and `/` to search. Enter closes help.
+In standard prompts use arrows, Home/End, Delete and Backspace (4,096 bytes).
+Tab completes directory names in `g`, not files or links, scanning at most
+4,096 entries. Completion does not lock the path. Esc cancels.
+
+**Work in two folders.** Press `\` to split, Tab to focus the other side,
+then `g` to jump. Header `L*` or `R*` shows which side receives commands.
+Use `b` then `s` to swap sides. Below 60×7 only the focused side appears.
+Toggle the split again to hide or restore the peer. Use `t` for a new tab,
+`[` / `]` to cycle and `w` to close (12 tabs maximum). Each pane has
+16 steps of back/forward history (`-` / `+`). Marks stay with their pane;
+the clipboard is shared. Switching reloads the view. If a target has changed,
+reselect with arrows. If a folder is unavailable, check the path before `r`.
+The other side is a snapshot, not a live watcher.
+
+`B` bookmarks the current folder. Press `b` to visit a place with Enter
+or review its removal with `d`, then `y`. Only explicit bookmark changes
+persist across sessions. Up to 128 entries (64 KiB) go in
+`$XDG_CONFIG_HOME/fsx/bookmarks` (default `~/.config/fsx/bookmarks`).
+Use a private configuration directory without symlink components; the fsx
+directory must be 0700 and the file 0600. A changed path or mount may
+invalidate a bookmark.
+
+**Find, reveal and read.** Press `f` for a filename substring. With `*`,
+the pattern matches the whole basename, e.g. `*.rs`. Use `F` for literal
+text in lines. Tab toggles case sensitivity; arrows and page keys navigate.
+Enter reveals the selected entry in the active pane, without opening it.
+Esc returns without changing the view. F5 retries a stale or failed search.
+The hidden toggle applies, but the Browse filter does not. No directory-link
+traversal. Text search skips binary or invalid UTF-8 files. Limits per query:
+128 input bytes, 20,000 entries, depth 48, 512 hits, 256 KiB per file,
+64 MiB total. Results can be partial. Reveal also bounds the listing at
+20,000 entries.
+
+`V` reads a regular file. Scroll with arrows or page keys. Use `x` for hex,
+`w` for wrapping and `g` for a byte offset (decimal or 0x). Search with
+`/` for literal text or `?` for hex pairs, Enter, then `n` / `N` for
+next / previous. Each search covers up to 8 MiB; continue as prompted.
+Text uses bounded windows and can split long lines or replace invalid bytes;
+hex shows the bytes. `I` inspects metadata or the link itself. `z` ranks
+the highlighted folder's children by logical bytes per name, including hidden
+entries and counting hard links separately. It skips links and special files;
+look for partial totals (100,000 entries, depth 64, top 256). These tools
+use Linux openat2 and can refuse paths through symlinks. Esc cancels work
+or closes the view.
+
+**Select and rename.** `*` marks all entries in the filtered listing,
+including offscreen rows. `i` inverts marks. Press `v`, move, then `v` or
+Enter to add a range. `m` adds case-sensitive whole-name matches (`*`, `?`,
+backslash to quote; UTF-8 only). `M` acts on marks or the cursor. Use Tab
+to move through prefix, suffix, literal find, replacement and digit width
+(1–9, numbering from 1). The final file extension is preserved. For example,
+type `pre-` then Enter for a prefix-only preview. Review every page with
+`n` / Right; `k` / Left goes back. Only `y` on the last page applies.
+`U` reviews undo of the last batch in the same folder and session; make
+the names visible again first. Changes, collisions or unsupported names
+can prevent undo. Maximum 256 targets; fields and names up to 255 bytes.
+No swaps through occupied names. Undo is not a transaction or general restore.
+
+**Review a transfer.** Stage with `y` or `x`, switch folders, then `P`.
+Use `j/k` or arrows to select conflicts; `s` skips, `b` keeps both under
+a new name. `C` prepares a duplicate of the current entry in this folder
+without consuming the clipboard. Wait for all mappings, then press `y` to
+run. At least 48 columns and room for every row are required. Esc cancels
+review or stops work at a checkpoint. Inspect any partial output before
+retrying. `J` shows recent reviewed jobs (up to 32, session only).
+Reviewed jobs reject symlinks and special files, and stop at 256 roots,
+32,768 nodes or depth 64. Reviewed moves refuse a staged top-level inode
+also found elsewhere in the batch. Direct `p` and Trash can move multiple
+names for the same file together using pinned identities. Copies are
+independent. Review paths may use ASCII escapes; never confirm uncertain names.
+
+## Safety and limits
+
+- Interactive use requires readable stdin and writable stdout on the same
+  terminal. You can still redirect `--help` and `--version`.
+- **Check the quoted source.** Trash and single Rename show non-ASCII runs
+  as hexadecimal Unicode scalars (e.g. `\u{754c,1161}A`), invalid bytes as
+  `\xff`, and literal backslashes doubled. A trailing `+` outside a quote
+  continues the same name on the next row. If blocked, cancel and retry
+  with more space. Rename checks the current layout again on Enter.
+- **No overwrite or merge.** Creation and copying use exclusive destinations.
+  Rename and cut use Linux no-replace rename. A cut does nothing until paste.
+  Cross-filesystem moves and unsupported no-replace operations fail rather
+  than deleting the source. Direct paste refuses the same folder and descendants of a source folder.
+- **No permanent delete command.** Only a fresh lowercase `y` at a visible
+  Trash prompt runs `gio trash`. Enter and other keys cancel. Resize cancels;
+  if all names do not fit, enlarge the terminal or select fewer items. Restore
+  items through your desktop Trash. No fallback to unlink if GIO fails.
+- **Batches are not transactions.** Stale selections detected before the batch
+  abort it. Refresh and reselect. Later errors stop at the first failure and
+  report a count. Completed items stay completed; failed and pending transfers
+  remain staged after a partial batch. Inspect any partial copy before retrying;
+  FSX does not automatically remove it. Avoid concurrent writers: path checks
+  cannot prevent every race with another process.
+- Direct paste copies hidden children and duplicates links as links, not their
+  targets. A relative link may resolve differently after transfer. Direct copies
+  reject special files and depth beyond 128 levels. New directories request
+  mode 0700 and files keep only owner permission bits, subject to umask.
+  This is not a backup tool: ownership, timestamps, ACLs and hard-link
+  relationships are not replicated.
+- Ordinary text and hex previews sample up to 32 KiB plus one lookahead byte; NUL or invalid
+  UTF-8 switches to a short hex view. Directory previews sample the first
+  128 entries before dot filtering, with one lookahead. Links show their target.
+  The main directory listing is a snapshot, not a live watcher. Large trees,
+  slow storage and foreground helpers can delay keyboard input. Cancellation
+  is cooperative; it cannot interrupt a blocked system call. Wait for redraw
+  after resizing. Use a terminal with bracketed paste: raw key streams can
+  be indistinguishable from typed commands.
+
+## Check a build
+
+Run `./scripts/check` from the repository root, or run the steps below.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+for suite in tests/*.py; do
+  python3 -B "$suite" "${CARGO_TARGET_DIR:-$PWD/target}/release/fsx" || exit 1
+done
+```
+
+The Python suite uses Linux pseudo-terminals and disposable HOME and Trash
+directories. Run unprivileged with Python 3, GIO and standard Unix utilities
+for full coverage. It checks files on disk and terminal settings, not just
+process exit codes.

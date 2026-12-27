@@ -6,7 +6,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, List, ListState, Paragraph},
+    widgets::{Block, BorderType, List, ListState, Paragraph},
 };
 
 mod commands;
@@ -361,7 +361,8 @@ impl App {
             frame.render_widget(
                 Paragraph::new(images.preview(self, right).unwrap_or(&self.preview)).block(
                     Block::bordered()
-                        .title(title)
+                        .border_type(BorderType::Rounded)
+                        .title(Span::raw(title).gray().bold())
                         .border_style(Style::new().dark_gray()),
                 ),
                 right,
@@ -474,7 +475,8 @@ fn listing(
     let list = List::new(rows)
         .block(
             Block::bordered()
-                .title(label)
+                .border_type(BorderType::Rounded)
+                .title(Span::raw(label).bold())
                 .border_style(Style::default().fg(border)),
         )
         .highlight_symbol("›")

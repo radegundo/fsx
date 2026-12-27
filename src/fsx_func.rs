@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn test_cat() {
-        let output = cat(Path::new("./test/example.txt")).unwrap();
+        let output = cat(Path::new("tests/fixtures/example.txt")).unwrap();
         assert_eq!(output, "Hello World!\n");
     }
 

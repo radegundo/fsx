@@ -4,7 +4,7 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::Stylize,
-    text::Line,
+    text::{Line, Span},
     widgets::{ListItem, Paragraph},
 };
 
@@ -81,5 +81,12 @@ pub fn footer(app: &App, frame: &mut Frame, status: Rect, keys: Rect) {
         " : commands  ? help  q quit  / filter  g jump  s sort  Space mark  D Trash"
     };
     frame.render_widget(Paragraph::new(info).light_cyan(), status);
-    frame.render_widget(Line::from(legend).black().on_gray(), keys);
+    let mut hints = Line::default();
+    for hint in legend.trim().split("  ") {
+        if let Some((key, action)) = hint.split_once(' ') {
+            hints.push_span(Span::raw(format!(" {key} ")).yellow().bold());
+            hints.push_span(Span::raw(format!("{action} ")).gray());
+        }
+    }
+    frame.render_widget(hints, keys);
 }
