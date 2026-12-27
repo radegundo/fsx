@@ -1,4 +1,4 @@
-use std::{env, io, mem, path::PathBuf};
+use std::{io, mem, path::PathBuf};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
@@ -10,6 +10,7 @@ use ratatui::{
 };
 
 mod fsx_func;
+mod launch;
 mod session;
 mod transfer;
 use fsx_func::{App, Entry, Input, Mode, escaped};
@@ -17,11 +18,9 @@ use session::Session;
 
 fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
-    let cwd = env::current_dir()?;
-    let start = env::args_os()
-        .nth(1)
-        .map_or(cwd.clone(), |dir| cwd.join(dir));
-    let mut app = App::new(start.canonicalize()?)?;
+    let Some(mut app) = launch::start()? else {
+        return Ok(());
+    };
     let session = Session::new()?;
     let mut terminal = session.enter()?;
     Ok(app.run(&mut terminal, &session)?)
