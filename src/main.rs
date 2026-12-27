@@ -13,6 +13,7 @@ mod finder;
 mod fsx_func;
 mod launch;
 mod navigation;
+mod organize;
 mod session;
 mod transfer;
 use fsx_func::{App, Entry, Input, Mode};
@@ -46,6 +47,9 @@ r    Refresh · F5
 a/A  New file/folder
 R    Rename current
 Space  Mark and advance
+* / i  Mark all / invert
+v / m  Range / glob marks
+M / U  Batch rename / undo
 y/x  Copy/cut selection
 p    Paste into this folder
 u    Clear marks + clipboard
@@ -75,6 +79,7 @@ impl App {
             };
             let key = match event {
                 Event::Key(key) => key,
+                Event::Resize(..) | Event::Paste(_) if self.cancel_organize() => continue,
                 Event::Resize(..) | Event::Paste(_) if matches!(self.mode, Mode::Places(_)) => {
                     self.mode = Mode::Browse;
                     self.message = "Places cancelled".into();
@@ -108,6 +113,7 @@ impl App {
             }
             // SIGWINCH can arrive after a key has already been queued.
             if terminal.size()? != area.as_size() {
+                self.cancel_organize();
                 self.mode = Mode::Browse;
                 continue;
             }
@@ -119,6 +125,9 @@ impl App {
                 }
             }
             self.message.clear();
+            if matches!(self.mode, Mode::Browse) && self.organize_key(key, area) {
+                continue;
+            }
             if matches!(self.mode, Mode::Browse) {
                 if key
                     .modifiers
@@ -235,6 +244,9 @@ impl App {
             return;
         }
         let area = frame.area();
+        if self.draw_organize(frame) {
+            return;
+        }
         if compact(area) {
             frame.render_widget(Paragraph::new("FSX · resize or q"), area);
             return;

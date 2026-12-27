@@ -79,7 +79,11 @@ impl Entry {
     }
 
     pub fn check(&self) -> io::Result<()> {
-        if self.identity != Some(identity(&fs::symlink_metadata(&self.path)?)) {
+        self.check_metadata(&fs::symlink_metadata(&self.path)?)
+    }
+
+    pub(crate) fn check_metadata(&self, meta: &Metadata) -> io::Result<()> {
+        if self.identity != Some(identity(meta)) {
             return Err(io::Error::other("entry changed; refresh and select again"));
         }
         Ok(())
@@ -270,6 +274,7 @@ pub enum Mode {
 }
 
 pub struct App {
+    pub organize: crate::organize::State,
     pub finder: Option<crate::finder::Finder>,
     pub clipboard: Option<crate::transfer::Clipboard>,
     pub dir: PathBuf,
@@ -291,6 +296,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            organize: Default::default(),
             finder: None,
             clipboard: None,
             directory: Arc::new(open_directory(&dir)?),
@@ -353,6 +359,7 @@ impl App {
         if directory_id(&dir)? != id {
             return Err(io::Error::other("directory changed; refresh first"));
         }
+        self.cancel_organize();
         self.parent_cursor =
             ListState::default().with_selected(parent.iter().position(|item| item.path == dir));
         self.parent = parent;
