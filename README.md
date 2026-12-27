@@ -150,6 +150,13 @@ independent. Review paths may use ASCII escapes; never confirm uncertain names.
 
 ## Safety and limits
 
+- Interactive use requires readable stdin and writable stdout on the same
+  terminal. You can still redirect `--help` and `--version`.
+- **Check the quoted source.** Trash and single Rename show non-ASCII runs
+  as hexadecimal Unicode scalars (e.g. `\u{754c,1161}A`), invalid bytes as
+  `\xff`, and literal backslashes doubled. A trailing `+` outside a quote
+  continues the same name on the next row. If blocked, cancel and retry
+  with more space. Rename checks the current layout again on Enter.
 - **No overwrite or merge.** Creation and copying use exclusive destinations.
   Rename and cut use Linux no-replace rename. A cut does nothing until paste.
   Cross-filesystem moves and unsupported no-replace operations fail rather

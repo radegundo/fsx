@@ -110,7 +110,7 @@ impl App {
                 continue;
             }
             if let Mode::Trash(items) = &self.mode {
-                if !trash_fits(items, area) {
+                if review_rows(items, area).is_none() {
                     self.mode = Mode::Browse;
                     self.message = "Trash cancelled · enlarge window or select fewer items".into();
                     continue;
@@ -169,6 +169,12 @@ impl App {
             Mode::Commands(_) | Mode::Help(_) => (), // consumed by command_key
             Mode::Prompt(input, mut name) => match key.code {
                 Esc => (),
+                Enter
+                    if matches!(input, Input::Rename)
+                        && review_rows(self.current(), area).is_none() =>
+                {
+                    self.message = "Rename cancelled · source does not fit".into();
+                }
                 Enter => self.submit(input, &name)?,
                 _ => {
                     self.edit_prompt(input, &mut name, key.code);
@@ -277,18 +283,30 @@ impl App {
             return;
         }
         if let Mode::Trash(items) = &self.mode {
-            let fits = trash_fits(items, area);
+            let rows = review_rows(items, area);
             let block = Block::bordered()
                 .red()
                 .title(format!(" Trash {}? ", items.len()));
-            let list = List::new(items.iter().map(trash_row)).block(block);
-            frame.render_widget(list, body);
-            let msg = if fits {
+            let msg = if let Some(rows) = rows {
+                frame.render_widget(Paragraph::new(rows).block(block), body);
                 " y confirm · other: cancel"
             } else {
+                frame.render_widget(block, body);
                 " Blocked: names do not fit"
             };
             frame.render_widget(Paragraph::new(msg).black().on_light_red(), status);
+            return;
+        }
+        if let Mode::Prompt(Input::Rename, name) = &self.mode {
+            let rows = review_rows(self.current(), area)
+                .unwrap_or_else(|| " Blocked: enlarge window".into());
+            frame.render_widget(
+                Paragraph::new(rows).block(Block::bordered().title(" Rename from ")),
+                body,
+            );
+            self.commands
+                .editor
+                .render(Input::Rename, name, frame, status, keys);
             return;
         }
         let [left, center, right] = self.split_areas(frame, body).unwrap_or_else(|| {
@@ -370,24 +388,47 @@ fn tail(text: &str, width: u16) -> String {
     format!("…{}", &text[start..])
 }
 
-fn trash_row(item: &Entry) -> String {
-    format!(" \"{}\"", item.label)
-}
-
-fn trash_fits(items: &[Entry], area: Rect) -> bool {
-    // Header, status, key bar and two border rows are unavailable.
-    items.len() + 5 <= usize::from(area.height)
-        && items.iter().all(|item| {
-            // Ratatui paints grapheme by grapheme. Whole-string width can
-            // contract adjacent symbols (e.g. Arabic lam + alef). Require the
-            // actual quoted row, including its closing quote and both borders.
-            let row = Span::raw(trash_row(item));
-            let painted: usize = row
-                .styled_graphemes(Style::default())
-                .map(|g| Span::raw(g.symbol).width())
-                .sum();
-            painted.max(row.width()) + 2 <= usize::from(area.width)
-        })
+// Entry labels already escape literal backslashes, controls and invalid bytes.
+// Escape remaining Unicode scalars *before* grapheme segmentation: even a
+// transmitted zero-width symbol need not paint a distinguishable cell.
+fn review_rows<'a>(items: impl IntoIterator<Item = &'a Entry>, area: Rect) -> Option<String> {
+    use std::fmt::Write;
+    let width = usize::from(area.width).checked_sub(2).filter(|w| *w > 4)?;
+    let height = usize::from(area.height).checked_sub(5)?;
+    let mut rows = Vec::new();
+    for item in items {
+        // Keep the single-row limit for the original label. Only expansion
+        // from Unicode escapes may occupy additional, explicitly delimited rows.
+        let original = Span::raw(&item.label);
+        let painted: usize = original
+            .styled_graphemes(Style::default())
+            .map(|g| Span::raw(g.symbol).width())
+            .sum();
+        if painted.max(original.width()) + 3 > width || rows.len() >= height {
+            return None;
+        }
+        let mut label = String::new();
+        let mut chars = item.label.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c.is_ascii() {
+                label.push(c);
+            } else {
+                // Compact runs retain exact code points even on narrow screens.
+                write!(label, "\\u{{{:x}", c as u32).ok()?;
+                while let Some(next) = chars.next_if(|c| !c.is_ascii()) {
+                    write!(label, ",{:x}", next as u32).ok()?;
+                }
+                label.push('}');
+            }
+        }
+        while label.len() + 3 > width {
+            let rest = label.split_off(width - 4);
+            rows.push(format!(" \"{label}\"+"));
+            label = rest;
+        }
+        rows.push(format!(" \"{label}\""));
+    }
+    (!rows.is_empty() && rows.len() <= height).then(|| rows.join("\n"))
 }
 
 fn listing(

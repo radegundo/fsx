@@ -29,14 +29,26 @@ pub struct Session {
 
 impl Session {
     pub fn new() -> io::Result<Self> {
+        use rustix::fs::{OFlags, fcntl_getfl, fstat};
+        let input = io::stdin();
+        let output = io::stdout();
+        let original = tcgetattr(input.lock())?;
+        tcgetattr(output.lock())?;
+        let a = fstat(&input)?;
+        let b = fstat(&output)?;
+        if (a.st_dev, a.st_ino, a.st_rdev) != (b.st_dev, b.st_ino, b.st_rdev)
+            || fcntl_getfl(&input)? & OFlags::ACCMODE == OFlags::WRONLY
+            || fcntl_getfl(&output)? & OFlags::ACCMODE == OFlags::RDONLY
+        {
+            return Err(io::Error::other(
+                "FSX needs input and output on the same terminal",
+            ));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         for signal in [SIGHUP, SIGINT, SIGTERM] {
             flag::register(signal, stop.clone())?;
         }
-        Ok(Self {
-            original: tcgetattr(io::stdin())?,
-            stop,
-        })
+        Ok(Self { original, stop })
     }
 
     pub fn enter(&self) -> io::Result<DefaultTerminal> {
