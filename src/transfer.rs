@@ -14,9 +14,9 @@ use std::{
 };
 
 pub struct Clipboard {
-    source: Arc<File>,
-    cut: bool,
-    items: Vec<Entry>,
+    pub(crate) source: Arc<File>,
+    pub(crate) cut: bool,
+    pub(crate) items: Vec<Entry>,
 }
 
 impl Clipboard {
@@ -46,7 +46,7 @@ impl App {
             items,
             source: self.directory.clone(),
         };
-        self.message = format!("{} · p paste here · u clear", clip.label());
+        self.message = format!("{} · p paste here · P review · u clear", clip.label());
         self.clipboard = Some(clip);
         Ok(())
     }
@@ -125,7 +125,7 @@ fn transfer(item: &Entry, dir: &Path, cut: bool, source_id: (u64, u64)) -> io::R
     copy_entry(&from, &to, name, 0)
 }
 
-fn unchanged(before: &Stat, after: &Stat) -> io::Result<()> {
+pub(crate) fn unchanged(before: &Stat, after: &Stat) -> io::Result<()> {
     if before.st_dev != after.st_dev
         || before.st_ino != after.st_ino
         || before.st_ctime != after.st_ctime

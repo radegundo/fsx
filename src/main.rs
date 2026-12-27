@@ -17,6 +17,7 @@ mod navigation;
 mod organize;
 mod session;
 mod transfer;
+mod transfers;
 use fsx_func::{App, Entry, Input, Mode};
 use session::Session;
 
@@ -56,6 +57,9 @@ v / m  Range / glob marks
 M / U  Batch rename / undo
 y/x  Copy/cut selection
 p    Paste into this folder
+P    Review transfer
+C    Duplicate current
+J    Transfer history
 u    Clear marks + clipboard
 D    Trash · only y confirms
 t/w  New/close tab
@@ -85,6 +89,12 @@ impl App {
             let Some(event) = session.next_event()? else {
                 return Ok(());
             };
+            if self.transfers.active() {
+                if self.transfer_event(event, area, terminal, session)? {
+                    return Ok(());
+                }
+                continue;
+            }
             let key = match event {
                 Event::Key(key) => key,
                 Event::Resize(..) | Event::Paste(_) if self.cancel_organize() => continue,
@@ -148,6 +158,21 @@ impl App {
                     .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL)
                     && key.code != KeyCode::Char('h')
                 {
+                    continue;
+                }
+                if transfers::shortcut(&Event::Key(key)) {
+                    if self.transfer_event(Event::Key(key), area, terminal, session)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                // Restoring a stale pane deliberately leaves no row selected.
+                // Do not open a tool on a replacement or capture subsequent keys.
+                if !self.items.is_empty()
+                    && self.current().is_none()
+                    && matches!(key.code, KeyCode::Char('V' | 'I' | 'z' | 'C'))
+                {
+                    self.message = "Entry changed · reselect with ↑↓".into();
                     continue;
                 }
                 if let Some(view) = inspect::Inspect::open(self, key) {
@@ -267,6 +292,10 @@ impl App {
         }
         if compact(area) {
             frame.render_widget(Paragraph::new("FSX · resize or q"), area);
+            return;
+        }
+        if self.transfers.active() {
+            self.transfers.draw(frame);
             return;
         }
         if let Some(view) = &self.inspect {

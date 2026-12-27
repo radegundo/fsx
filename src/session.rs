@@ -59,12 +59,16 @@ impl Session {
         raw.and(screen)
     }
 
+    pub fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     pub fn busy_timeout(&self) -> io::Result<bool> {
-        Ok(!self.stop.load(Ordering::Relaxed) && !event::poll(Duration::from_millis(40))?)
+        Ok(!self.stopping() && !event::poll(Duration::from_millis(40))?)
     }
 
     pub fn next_event(&self) -> io::Result<Option<Event>> {
-        while !self.stop.load(Ordering::Relaxed) {
+        while !self.stopping() {
             if event::poll(Duration::from_millis(200))? {
                 return event::read().map(Some);
             }

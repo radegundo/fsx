@@ -274,6 +274,7 @@ pub enum Mode {
 }
 
 pub struct App {
+    pub transfers: crate::transfers::Transfers,
     pub inspect: Option<crate::inspect::Inspect>,
     pub organize: crate::organize::State,
     pub finder: Option<crate::finder::Finder>,
@@ -297,6 +298,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            transfers: Default::default(),
             inspect: None,
             organize: Default::default(),
             finder: None,
