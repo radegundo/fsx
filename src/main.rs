@@ -10,7 +10,7 @@ use ratatui::{
 };
 
 mod fsx_func;
-use fsx_func::{App, Entry, Mode};
+use fsx_func::{App, Entry, Input, Mode, escaped};
 
 fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
@@ -64,9 +64,9 @@ impl App {
     fn handle(&mut self, key: KeyEvent) -> io::Result<bool> {
         use KeyCode::*;
         match mem::replace(&mut self.mode, Mode::Browse) {
-            Mode::Create(mut name) => match key.code {
+            Mode::Prompt(input, mut name) => match key.code {
                 Esc => (),
-                Enter => self.create(&name)?,
+                Enter => self.submit(input, &name)?,
                 _ => {
                     match key.code {
                         Backspace => {
@@ -81,7 +81,7 @@ impl App {
                         }
                         _ => (),
                     }
-                    self.mode = Mode::Create(name);
+                    self.mode = Mode::Prompt(input, name);
                 }
             },
             Mode::Trash(items) => {
@@ -106,7 +106,11 @@ impl App {
                 Char(' ') => self.mark(),
                 Char('.') => self.refresh(!self.hidden)?,
                 Char('r') | F(5) => self.refresh(self.hidden)?,
-                Char('a') => self.mode = Mode::Create(String::new()),
+                Char('a') => self.mode = Mode::Prompt(Input::File, String::new()),
+                Char('A') => self.mode = Mode::Prompt(Input::Folder, String::new()),
+                Char('R') if self.current().is_some() => {
+                    self.mode = Mode::Prompt(Input::Rename, String::new())
+                }
                 Char('D') if key.kind == KeyEventKind::Press => self.ask_trash(),
                 _ => (),
             },
@@ -127,11 +131,11 @@ impl App {
             Constraint::Length(1),
         ])
         .areas(area);
-        let title = self.dir.to_string_lossy();
+        let title = escaped(self.dir.as_os_str());
         frame.render_widget(
             Line::from(vec![
                 Span::styled(" FSX ", Style::new().black().on_cyan().bold()),
-                Span::raw(format!(" {}", title.escape_debug())),
+                Span::raw(format!(" {}", title)),
             ]),
             header,
         );
@@ -178,7 +182,14 @@ impl App {
             );
         }
         let (info, legend) = match &self.mode {
-            Mode::Create(name) => (format!(" New file: {name}▏"), " Enter create · Esc cancel"),
+            Mode::Prompt(input, name) => {
+                let prompt = match input {
+                    Input::File => "New file",
+                    Input::Folder => "New folder",
+                    Input::Rename => "Rename current to",
+                };
+                (format!(" {prompt}: {name}▏"), " Enter apply · Esc cancel")
+            }
             Mode::Trash(targets) => (
                 format!(
                     " Trash {}: {}",

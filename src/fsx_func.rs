@@ -1,7 +1,8 @@
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io::{self, Read},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -15,43 +16,67 @@ pub struct Entry {
     pub label: String,
     pub directory: bool,
     pub link: bool,
-    #[cfg(unix)]
-    identity: Option<(u64, u64)>,
+    identity: Option<Identity>,
 }
 
-#[cfg(unix)]
-fn identity(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Identity(u64, u64, i64, i64);
+
+fn identity(m: &Metadata) -> Identity {
+    Identity(m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
+}
+
+fn directory_id(path: &Path) -> io::Result<(u64, u64)> {
+    let m = fs::metadata(path)?;
+    Ok((m.dev(), m.ino()))
+}
+
+pub fn escaped(name: &std::ffi::OsStr) -> String {
+    use std::fmt::Write;
+    let mut label = String::new();
+    for chunk in name.as_encoded_bytes().utf8_chunks() {
+        label.extend(chunk.valid().chars().flat_map(char::escape_debug));
+        for byte in chunk.invalid() {
+            let _ = write!(label, "\\x{byte:02x}");
+        }
+    }
+    label
 }
 
 pub fn display_name(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    name.to_string_lossy()
-        .chars()
-        .flat_map(char::escape_debug)
-        .collect()
+    escaped(path.file_name().unwrap_or(path.as_os_str()))
 }
 
 impl Entry {
     fn new(item: fs::DirEntry) -> Self {
         let path = item.path();
-        let kind = item.file_type().ok();
+        let meta = item.metadata().ok();
         Self {
             label: display_name(&path),
-            directory: kind.is_some_and(|t| t.is_dir()),
-            link: kind.is_some_and(|t| t.is_symlink()),
-            #[cfg(unix)]
-            identity: identity(&path),
+            directory: meta.as_ref().is_some_and(Metadata::is_dir),
+            link: meta.as_ref().is_some_and(Metadata::is_symlink),
+            identity: meta.as_ref().map(identity),
             path,
         }
     }
 
-    fn trash(&self) -> io::Result<()> {
-        #[cfg(unix)]
-        if self.identity.is_none() || self.identity != identity(&self.path) {
+    pub fn check(&self) -> io::Result<()> {
+        if self.identity != Some(identity(&fs::symlink_metadata(&self.path)?)) {
             return Err(io::Error::other("entry changed; refresh and select again"));
         }
+        Ok(())
+    }
+
+    pub fn move_to(&self, dest: &Path) -> io::Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        self.check()?;
+        // Never emulate with exists() + rename(): the latter can overwrite.
+        renameat_with(CWD, &self.path, CWD, dest, RenameFlags::NOREPLACE)?;
+        Ok(())
+    }
+
+    fn trash(&self) -> io::Result<()> {
+        self.check()?;
         // Never fall back to unlink or recursive removal. GIO handles the Trash
         // location and recovery metadata, including when the item is a link.
         let result = Command::new("gio")
@@ -85,8 +110,8 @@ fn entries(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
     Ok(list)
 }
 
-fn create_new(dir: &Path, name: &str) -> io::Result<()> {
-    if name.is_empty()
+fn validate_name(name: &str) -> io::Result<()> {
+    if name.trim().is_empty()
         || Path::new(name).file_name() != Some(name.as_ref())
         || name.chars().any(char::is_control)
     {
@@ -95,7 +120,7 @@ fn create_new(dir: &Path, name: &str) -> io::Result<()> {
             "enter one file name, not a path",
         ));
     }
-    File::create_new(dir.join(name)).map(drop)
+    Ok(())
 }
 
 fn cat(path: &Path) -> io::Result<String> {
@@ -153,14 +178,22 @@ fn preview(item: &Entry, hidden: bool) -> io::Result<String> {
     Ok(format!("{} bytes\n\n{}", meta.len(), cat(&item.path)?))
 }
 
+#[derive(Clone, Copy)]
+pub enum Input {
+    File,
+    Folder,
+    Rename,
+}
+
 pub enum Mode {
     Browse,
-    Create(String),
+    Prompt(Input, String),
     Trash(Vec<Entry>),
 }
 
 pub struct App {
     pub dir: PathBuf,
+    dir_id: (u64, u64),
     pub items: Vec<Entry>,
     pub parent: Vec<Entry>,
     pub cursor: ListState,
@@ -175,6 +208,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            dir_id: directory_id(&dir)?,
             dir: dir.clone(),
             items: vec![],
             parent: vec![],
@@ -192,6 +226,7 @@ impl App {
 
     // Replace the snapshot only after the new directory has been read successfully.
     fn load(&mut self, dir: PathBuf, focus: Option<&Path>, hidden: bool) -> io::Result<()> {
+        let id = directory_id(&dir)?;
         let items = entries(&dir, hidden)?;
         let parent = dir
             .parent()
@@ -204,6 +239,7 @@ impl App {
             ListState::default().with_selected(parent.iter().position(|item| item.path == dir));
         self.parent = parent;
         self.hidden = hidden;
+        self.dir_id = id;
         self.dir = dir;
         self.items = items;
         self.marked.clear();
@@ -244,6 +280,7 @@ impl App {
 
     pub fn enter(&mut self) -> io::Result<()> {
         if let Some(item) = self.current() {
+            item.check()?;
             if item.directory || item.path.is_dir() {
                 self.load(item.path.clone(), None, self.hidden)?;
             }
@@ -273,18 +310,43 @@ impl App {
         }
     }
 
-    pub fn create(&mut self, name: &str) -> io::Result<()> {
+    pub fn check_dir(&self) -> io::Result<()> {
+        if self.dir_id != directory_id(&self.dir)? {
+            return Err(io::Error::other("directory changed; refresh first"));
+        }
+        Ok(())
+    }
+
+    pub fn submit(&mut self, input: Input, name: &str) -> io::Result<()> {
         if name.is_empty() {
             return Ok(());
         }
-        create_new(&self.dir, name)?;
+        validate_name(name)?;
+        self.check_dir()?;
         let dest = self.dir.join(name);
+        let action = match input {
+            Input::File => {
+                File::create_new(&dest)?;
+                "Created"
+            }
+            Input::Folder => {
+                fs::create_dir(&dest)?;
+                "Created"
+            }
+            Input::Rename => {
+                let item = self
+                    .current()
+                    .ok_or_else(|| io::Error::other("nothing to rename"))?;
+                item.move_to(&dest)?;
+                "Renamed to"
+            }
+        };
         self.load(
             self.dir.clone(),
             Some(&dest),
             self.hidden || name.starts_with('.'),
         )?;
-        self.message = format!("Created {}", display_name(&dest));
+        self.message = format!("{action} {}", display_name(&dest));
         Ok(())
     }
 
@@ -304,6 +366,7 @@ impl App {
     }
 
     pub fn trash(&mut self, items: &[Entry]) -> io::Result<()> {
+        self.check_dir()?;
         let mut done = 0;
         let mut failure = None;
         for item in items {

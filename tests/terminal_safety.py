@@ -28,7 +28,7 @@ class TerminalSafety(unittest.TestCase):
         self.other = self.base / 'outside'
         self.other.write_bytes(b'different contents')
 
-    def drive(self, keys, rows=24, cols=100):
+    def drive(self, keys, rows=24, cols=100, env=None):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
@@ -47,6 +47,7 @@ class TerminalSafety(unittest.TestCase):
                 os.execve(BINARY, [str(BINARY)], {
                     'PATH': os.defpath, 'TERM': 'xterm-256color', 'LANG': 'C.UTF-8',
                     'HOME': str(self.base), 'XDG_DATA_HOME': str(self.base / 'share'),
+                    **(env or {}),
                 })
             finally:
                 os._exit(127)
@@ -61,6 +62,11 @@ class TerminalSafety(unittest.TestCase):
                 if not sent and not termios.tcgetattr(slave)[3] & termios.ICANON and output:
                     # A queued Escape followed by a letter may decode as Alt+letter.
                     for chunk in (keys if isinstance(keys, tuple) else (keys,)):
+                        if callable(chunk):
+                            time.sleep(0.12)
+                            chunk(slave)
+                            time.sleep(0.08)
+                            continue
                         os.write(master, chunk)
                         if chunk.endswith(b'\x1b'):
                             time.sleep(0.12)
@@ -76,6 +82,10 @@ class TerminalSafety(unittest.TestCase):
         self.assertTrue(sent, 'file manager did not start')
         self.assertEqual(status, 0, 'file manager timed out or crashed')
         self.assertEqual(termios.tcgetattr(slave), initial, 'terminal not restored')
+
+        while select.select([master], [], [], 0)[0]:
+            output.extend(os.read(master, 16384))
+        return bytes(output)
 
     def test_create_preserves_existing_file(self):
         self.drive(b'anote\rq')
@@ -163,6 +173,56 @@ class TerminalSafety(unittest.TestCase):
     def test_create_fresh_file(self):
         self.drive(b'afresh\rq')
         self.assertEqual((self.folder / 'fresh').read_bytes(), b'')
+
+    def test_new_folder_then_rename(self):
+        self.drive(b'Awork\rRdocs\rlafile\rq')
+        self.assertTrue((self.folder / 'docs/file').is_file())
+        self.assertFalse((self.folder / 'work').exists())
+
+    def test_rename_link(self):
+        link = self.folder / 'aaa'
+        link.symlink_to(self.other)
+        self.drive(b'Rmoved\rq')
+        self.assertTrue((self.folder / 'moved').is_symlink())
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(self.other.read_bytes(), b'different contents')
+
+    def test_rename_conflicts(self):
+        target = self.folder / 'z'
+        target.symlink_to('absent')
+        self.drive(b'Rz\rR../outside\rA..\rAnote\rq')
+        self.assertTrue(target.is_symlink())
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+        self.assertEqual(self.other.read_bytes(), b'different contents')
+
+    def test_cancel_names(self):
+        self.drive((b'Rlost\x1b', b'Anew\x1b', b'q'))
+        self.assertEqual(list(self.folder.iterdir()), [self.note])
+
+    def test_native_rename(self):
+        bad = self.folder / os.fsdecode(b'b\xff')
+        bad.write_bytes(b'bad')
+        similar = self.folder / 'b�'
+        similar.write_bytes(b'good')
+        output = self.drive(b'jRfixed\rq')
+        self.assertIn(b'b\\xff', output)
+        self.assertEqual((self.folder / 'fixed').read_bytes(), b'bad')
+        self.assertEqual(similar.read_bytes(), b'good')
+
+    def test_stale_rename(self):
+        def replace(_):
+            self.note.rename(self.base / 'saved')
+            self.note.write_bytes(b'replacement')
+        self.drive((b'Rnew', replace, b'\rq'))
+        self.assertEqual(self.note.read_bytes(), b'replacement')
+        self.assertFalse((self.folder / 'new').exists())
+
+    def test_replaced_directory(self):
+        def replace(_):
+            self.folder.rename(self.base / 'saved')
+            self.folder.mkdir()
+        self.drive((b'awrong', replace, b'\rq'))
+        self.assertFalse((self.folder / 'wrong').exists())
 
 
 if __name__ == '__main__':
