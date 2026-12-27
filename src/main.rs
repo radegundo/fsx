@@ -30,6 +30,24 @@ fn compact(area: Rect) -> bool {
     area.height < 6 || area.width < 28
 }
 
+const HELP: &str = "j/k  Down/up · ↓/↑
+h    Parent · ←/Backspace
+l    Enter folder · →/Enter
+Home/End  First/last
+g    Go to directory
+/    Filter · blank clears
+s    Name/size/modified
+.    Toggle hidden
+r    Refresh · F5
+a/A  New file/folder
+R    Rename current
+Space  Mark and advance
+y/x  Copy/cut selection
+p    Paste into this folder
+u    Clear marks + clipboard
+D    Trash · only y confirms
+q    Quit · Esc cancels";
+
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         loop {
@@ -83,6 +101,13 @@ impl App {
     fn handle(&mut self, key: KeyEvent) -> io::Result<bool> {
         use KeyCode::*;
         match mem::replace(&mut self.mode, Mode::Browse) {
+            Mode::Help(offset) => match key.code {
+                Char('j') | Down => {
+                    self.mode = Mode::Help((offset + 1).min(HELP.lines().count() as u16 - 1))
+                }
+                Char('k') | Up => self.mode = Mode::Help(offset.saturating_sub(1)),
+                _ => (),
+            },
             Mode::Prompt(input, mut name) => match key.code {
                 Esc => (),
                 Enter => self.submit(input, &name)?,
@@ -92,9 +117,11 @@ impl App {
                             name.pop();
                         }
                         Char(ch)
-                            if !key
-                                .modifiers
-                                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                            if !ch.is_control()
+                                && name.len() < 4096
+                                && !key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                         {
                             name.push(ch)
                         }
@@ -118,6 +145,12 @@ impl App {
                 Char('h') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.refresh(!self.hidden)?
                 }
+                Char('?') => self.mode = Mode::Help(0),
+                Char('/') => self.mode = Mode::Prompt(Input::Filter, String::new()),
+                Char('g') => self.mode = Mode::Prompt(Input::Jump, String::new()),
+                Char('s') => self.cycle_sort()?,
+                Home => self.select(0),
+                End => self.select(self.items.len().saturating_sub(1)),
                 Char('j') | Down => self.step(true),
                 Char('k') | Up => self.step(false),
                 Char('l') | Right | Enter => self.enter()?,
@@ -158,7 +191,10 @@ impl App {
             Constraint::Length(1),
         ])
         .areas(area);
-        let title = escaped(self.dir.as_os_str());
+        let title = tail(
+            &escaped(self.dir.as_os_str()),
+            header.width.saturating_sub(6),
+        );
         frame.render_widget(
             Line::from(vec![
                 Span::styled(" FSX ", Style::new().black().on_cyan().bold()),
@@ -166,6 +202,17 @@ impl App {
             ]),
             header,
         );
+        if let Mode::Help(offset) = self.mode {
+            let block = Block::bordered().cyan().title(" Shortcuts ");
+            frame.render_widget(Paragraph::new(HELP).block(block).scroll((offset, 0)), body);
+            frame.render_widget(
+                Paragraph::new(" ↑↓ scroll · other: close")
+                    .black()
+                    .on_cyan(),
+                keys,
+            );
+            return;
+        }
         if let Mode::Trash(items) = &self.mode {
             let fits = trash_fits(items, area);
             let block = Block::bordered()
@@ -198,9 +245,15 @@ impl App {
             );
         }
         let label = format!(
-            " Files · {}{} ",
+            " {:?} · {}{}{} ",
+            self.sort,
             self.items.len(),
-            if self.hidden { " · all" } else { "" }
+            if self.hidden { " · all" } else { "" },
+            if self.filter.is_empty() {
+                String::new()
+            } else {
+                format!(" /{}", self.filter)
+            }
         );
         listing(
             frame,
@@ -226,13 +279,17 @@ impl App {
         let (info, legend) = match &self.mode {
             Mode::Prompt(input, name) => {
                 let prompt = match input {
+                    Input::Filter => "Filter",
+                    Input::Jump => "Go to",
                     Input::File => "New file",
                     Input::Folder => "New folder",
                     Input::Rename => "Rename current to",
                 };
-                (format!(" {prompt}: {name}▏"), " Enter apply · Esc cancel")
+                let text = format!(" {prompt}: {name}▏");
+                let visible = tail(&text, status.width);
+                (visible, " Enter apply · Esc cancel")
             }
-            Mode::Trash(_) => return,
+            Mode::Help(_) | Mode::Trash(_) => return,
             Mode::Browse => {
                 let info = if self.message.is_empty() {
                     format!(
@@ -249,13 +306,29 @@ impl App {
                 };
                 (
                     info,
-                    " ↑↓ move  ←→ folders  Space mark  a new  D trash  . hidden  r refresh  q quit",
+                    " ? help  q quit  / filter  g jump  s sort  Space mark  y/x/p copy/cut/paste  D Trash",
                 )
             }
         };
         frame.render_widget(Paragraph::new(info).light_cyan(), status);
         frame.render_widget(Paragraph::new(legend).black().on_gray(), keys);
     }
+}
+
+fn tail(text: &str, width: u16) -> String {
+    if Line::from(text).width() <= usize::from(width) {
+        return text.to_owned();
+    }
+    let mut used = 1;
+    let mut start = text.len();
+    for (i, ch) in text.char_indices().rev() {
+        used += Line::from(ch.to_string()).width();
+        if used > usize::from(width) {
+            break;
+        }
+        start = i;
+    }
+    format!("…{}", &text[start..])
 }
 
 fn trash_fits(items: &[Entry], area: Rect) -> bool {

@@ -388,5 +388,108 @@ class TerminalSafety(unittest.TestCase):
         self.assertEqual((self.base / 'share/Trash/files/note').read_text(), 'b')
 
 
+    def test_view_filter_and_clear(self):
+        item = self.folder / 'zeta'
+        item.write_bytes(b'last')
+        self.drive(b'/ETA\rRfound\r/xyz\r/\rRagain\rq')
+        self.assertEqual((self.folder / 'again').read_bytes(), b'last')
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+
+    def test_view_sort(self):
+        (self.folder / 'zz').write_bytes(b'z' * 50)
+        self.drive(b's\x1b[HjRsmall\rq')
+        self.assertEqual((self.folder / 'small').read_bytes(), b'keep me')
+
+    def test_view_modified_sort(self):
+        (self.folder / 'zz').touch()
+        os.utime(self.note, (1, 1))
+        self.drive(b'ss\x1b[FRold\rq')
+        self.assertEqual((self.folder / 'old').read_bytes(), b'keep me')
+
+    def test_view_jump_and_back(self):
+        inner = self.folder / 'zzz/inner'
+        inner.mkdir(parents=True)
+        self.drive(b'gzzz/inner\rhhlafresh\rq')
+        self.assertTrue((inner.parent / 'fresh').is_file())
+
+    def test_view_absolute_jump_and_root(self):
+        rows = screen_rows(self.drive(b'g/\rhhhq'))
+        self.assertEqual(rows[0].strip(), 'FSX  /')
+
+    def test_view_deep(self):
+        path = self.folder
+        for _ in range(35):
+            path = path / 'deep'
+            path.mkdir()
+        self.drive(b'g' + os.fsencode(path) + b'\rahere\rq')
+        self.assertTrue((path / 'here').exists())
+
+    def test_view_hidden(self):
+        self.note.rename(self.folder / '.only')
+        self.drive(b'j.Rvisible\rq')
+        self.assertEqual((self.folder / 'visible').read_bytes(), b'keep me')
+
+    def test_view_external_refresh(self):
+        def add(_):
+            (self.folder / 'aaa').touch()
+        self.drive((b' ', add, b'rRheld\rq'))
+        self.assertEqual((self.folder / 'held').read_bytes(), b'keep me')
+        self.assertTrue((self.folder / 'aaa').exists())
+
+    def test_view_vanished_directory(self):
+        sub = self.folder / 'aa'
+        sub.mkdir()
+        self.drive((b'l', lambda _: sub.rmdir(), b'rahole\rhaok\rq'))
+        self.assertTrue((self.folder / 'ok').is_file())
+        self.assertFalse(sub.exists())
+
+    def test_view_denied(self):
+        sub = self.folder / 'aa'
+        sub.mkdir(mode=0)
+        if os.access(sub, os.R_OK):
+            self.skipTest('requires ordinary unprivileged user')
+        self.addCleanup(sub.chmod, 0o700)
+        self.drive(b'laok\rq')
+        self.assertTrue((self.folder / 'ok').is_file())
+
+    def test_view_help(self):
+        output = self.drive(b'?qafresh\rq')
+        self.assertIn(b'Shortcuts', output)
+        self.assertTrue((self.folder / 'fresh').is_file())
+
+    def test_view_binary(self):
+        self.note.write_bytes(b'\x00\xff\x1b\x01hidden')
+        output = self.drive(b'q')
+        self.assertIn(b'Binary', output)
+        self.assertIn('00 ff 1b 01', '\n'.join(screen_rows(output).values()))
+        self.assertNotIn(b'\x1b\x01hidden', output)
+
+    def test_view_metadata(self):
+        self.note.chmod(0o640)
+        rows = screen_rows(self.drive(b'q'))
+        self.assertIn('0640', '\n'.join(rows.values()))
+
+    def test_view_preview_limit(self):
+        self.note.write_bytes(b'hello\n' + b'x' * 50000 + b'UNREACHABLE')
+        output = self.drive(b'q')
+        self.assertIn(b'truncated', output)
+        self.assertNotIn(b'UNREACHABLE', output)
+
+    def test_view_directory_preview(self):
+        directory = self.folder / 'aaa'
+        directory.mkdir()
+        for i in range(135):
+            (directory / str(i)).touch()
+        self.assertIn(b'128', self.drive(b'q'))
+
+    def test_view_resize_recover(self):
+        def size(rows, cols):
+            return lambda fd: fcntl.ioctl(fd, termios.TIOCSWINSZ,
+                                         struct.pack('HHHH', rows, cols, 0, 0))
+        self.drive((b'Anew', size(2, 8), b'\r', size(24, 90), b'aok\rq'))
+        self.assertFalse((self.folder / 'new').exists())
+        self.assertTrue((self.folder / 'ok').is_file())
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

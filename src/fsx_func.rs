@@ -17,6 +17,8 @@ pub struct Entry {
     pub directory: bool,
     pub link: bool,
     identity: Option<Identity>,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +58,8 @@ impl Entry {
             directory: meta.as_ref().is_some_and(Metadata::is_dir),
             link: meta.as_ref().is_some_and(Metadata::is_symlink),
             identity: meta.as_ref().map(identity),
+            size: meta.as_ref().map_or(0, Metadata::len),
+            modified: meta.and_then(|m| m.modified().ok()),
             path,
         }
     }
@@ -104,7 +108,7 @@ fn entries(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
             list.push(Entry::new(item));
         }
     }
-    list.sort_by(|a, b| a.path.cmp(&b.path));
+    Sort::Name.apply(&mut list);
     Ok(list)
 }
 
@@ -122,58 +126,92 @@ fn validate_name(name: &str) -> io::Result<()> {
 }
 
 fn cat(path: &Path) -> io::Result<String> {
-    const LIMIT: u64 = 32 * 1024;
-    let mut bytes = Vec::new();
-    File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.contains(&0) {
-        return Ok(String::from("Binary file · preview disabled"));
+    use rustix::fs::{Mode, OFlags, open};
+    const LIMIT: usize = 32 * 1024;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    let file = File::from(open(path, flags, Mode::empty())?);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
     }
-    let clipped = bytes.len() > LIMIT as usize;
-    bytes.truncate(LIMIT as usize);
-    let mut text = String::from_utf8_lossy(&bytes)
-        .chars()
-        .map(|c| {
-            if c.is_control() && c != '\n' && c != '\t' {
-                '�'
-            } else {
-                c
+    let mut bytes = Vec::new();
+    file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    let clipped = bytes.len() > LIMIT;
+    bytes.truncate(LIMIT);
+    let invalid = std::str::from_utf8(&bytes).is_err_and(|e| !clipped || e.error_len().is_some());
+    if invalid || bytes.contains(&0) {
+        use std::fmt::Write;
+        let mut hex = format!("Binary · first {} bytes", bytes.len().min(128));
+        for row in bytes.chunks(8).take(16) {
+            hex.push('\n');
+            for byte in row {
+                let _ = write!(hex, "{byte:02x} ");
             }
-        })
-        .collect::<String>();
+        }
+        return Ok(hex);
+    }
+    let mut text = String::new();
     if clipped {
-        text.push_str("\n… preview truncated");
+        text.push_str("… truncated at 32 KiB\n");
+    }
+    for ch in String::from_utf8_lossy(&bytes).chars() {
+        match ch {
+            '\t' => text.push_str("    "),
+            '\n' => text.push(ch),
+            _ if ch.is_control() => text.push('�'),
+            _ => text.push(ch),
+        }
     }
     Ok(text)
 }
 
 fn preview(item: &Entry, hidden: bool) -> io::Result<String> {
+    item.check()?;
     let meta = fs::symlink_metadata(&item.path)?;
-    if meta.is_symlink() {
-        let target = fs::read_link(&item.path)?;
-        return Ok(format!(
-            "Link → {}",
-            target.to_string_lossy().escape_debug()
-        ));
-    }
-    if meta.is_dir() {
+    let summary = format!("{} bytes · {:04o}", meta.len(), meta.mode() & 0o7777);
+    let content = if meta.is_symlink() {
+        format!("Link → {}", escaped(fs::read_link(&item.path)?.as_os_str()))
+    } else if meta.is_dir() {
         let mut lines = Vec::new();
-        for entry in fs::read_dir(&item.path)?.take(128) {
+        let mut children = fs::read_dir(&item.path)?;
+        for entry in children.by_ref().take(128) {
             let entry = entry?;
             if hidden || !entry.file_name().as_encoded_bytes().starts_with(b".") {
                 lines.push(display_name(&entry.path()));
             }
         }
         lines.sort();
-        return Ok(if lines.is_empty() {
-            "No visible entries in preview".into()
-        } else {
-            lines.join("\n")
-        });
+        if lines.is_empty() {
+            lines.push("No visible entries in preview".into());
+        }
+        if children.next().transpose()?.is_some() {
+            lines.insert(0, "… first 128 entries".into());
+        }
+        lines.join("\n")
+    } else if meta.is_file() {
+        cat(&item.path).unwrap_or_else(|e| format!("Cannot read: {e}"))
+    } else {
+        "Special file · preview disabled".into()
+    };
+    Ok(format!("{summary}\n\n{content}"))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Sort {
+    Name,
+    Size,
+    Modified,
+}
+
+impl Sort {
+    fn apply(self, entries: &mut [Entry]) {
+        // Input is already in native name order; stable sort breaks ties by name.
+        use std::cmp::Reverse;
+        match self {
+            Self::Name => entries.sort_by(|a, b| a.path.cmp(&b.path)),
+            Self::Size => entries.sort_by_key(|e| Reverse(e.size)),
+            Self::Modified => entries.sort_by_key(|e| Reverse(e.modified)),
+        }
     }
-    if !meta.is_file() {
-        return Ok("Special file · preview disabled".into());
-    }
-    Ok(format!("{} bytes\n\n{}", meta.len(), cat(&item.path)?))
 }
 
 #[derive(Clone, Copy)]
@@ -181,10 +219,13 @@ pub enum Input {
     File,
     Folder,
     Rename,
+    Filter,
+    Jump,
 }
 
 pub enum Mode {
     Browse,
+    Help(u16),
     Prompt(Input, String),
     Trash(Vec<Entry>),
 }
@@ -199,6 +240,8 @@ pub struct App {
     pub parent_cursor: ListState,
     pub marked: BTreeSet<PathBuf>,
     pub hidden: bool,
+    pub filter: String,
+    pub sort: Sort,
     pub mode: Mode,
     pub message: String,
     pub preview: String,
@@ -216,18 +259,33 @@ impl App {
             parent_cursor: ListState::default(),
             marked: BTreeSet::new(),
             hidden: false,
+            filter: String::new(),
+            sort: Sort::Name,
             mode: Mode::Browse,
             message: String::new(),
             preview: String::new(),
         };
-        app.load(dir, None, false)?;
+        app.load(dir, None, false, "")?;
         Ok(app)
     }
 
     // Replace the snapshot only after the new directory has been read successfully.
-    fn load(&mut self, dir: PathBuf, focus: Option<&Path>, hidden: bool) -> io::Result<()> {
+    fn load(
+        &mut self,
+        dir: PathBuf,
+        focus: Option<&Path>,
+        hidden: bool,
+        filter: &str,
+    ) -> io::Result<()> {
         let id = directory_id(&dir)?;
-        let items = entries(&dir, hidden)?;
+        let mut items = entries(&dir, hidden)?;
+        if !filter.is_empty() {
+            let needle = filter.to_lowercase();
+            items.retain(|e| e.label.to_lowercase().contains(&needle));
+        }
+        if !matches!(self.sort, Sort::Name) {
+            self.sort.apply(&mut items);
+        }
         let parent = dir
             .parent()
             .and_then(|p| entries(p, hidden).ok())
@@ -238,6 +296,7 @@ impl App {
         self.parent_cursor =
             ListState::default().with_selected(parent.iter().position(|item| item.path == dir));
         self.parent = parent;
+        self.filter = filter.into();
         self.hidden = hidden;
         self.dir_id = id;
         self.dir = dir;
@@ -254,7 +313,7 @@ impl App {
             .and_then(|index| self.items.get(index))
     }
 
-    fn select(&mut self, index: usize) {
+    pub fn select(&mut self, index: usize) {
         self.cursor
             .select((index < self.items.len()).then_some(index));
         self.preview = self
@@ -282,7 +341,7 @@ impl App {
         if let Some(item) = self.current() {
             item.check()?;
             if item.directory || item.path.is_dir() {
-                self.load(item.path.clone(), None, self.hidden)?;
+                self.load(item.path.clone(), None, self.hidden, "")?;
             }
         }
         Ok(())
@@ -291,14 +350,34 @@ impl App {
     pub fn up(&mut self) -> io::Result<()> {
         let old = self.dir.clone();
         if let Some(parent) = old.parent() {
-            self.load(parent.to_owned(), Some(&old), self.hidden)?;
+            self.load(parent.to_owned(), Some(&old), self.hidden, "")?;
         }
         Ok(())
     }
 
     pub fn refresh(&mut self, hidden: bool) -> io::Result<()> {
         let old = self.current().map(|item| item.path.clone());
-        self.load(self.dir.clone(), old.as_deref(), hidden)
+        self.marked.clear();
+        self.load(
+            self.dir.clone(),
+            old.as_deref(),
+            hidden,
+            &self.filter.clone(),
+        )
+    }
+
+    pub fn cycle_sort(&mut self) -> io::Result<()> {
+        let previous = self.sort;
+        self.sort = match previous {
+            Sort::Name => Sort::Size,
+            Sort::Size => Sort::Modified,
+            Sort::Modified => Sort::Name,
+        };
+        if let Err(e) = self.refresh(self.hidden) {
+            self.sort = previous;
+            return Err(e);
+        }
+        Ok(())
     }
 
     pub fn mark(&mut self) {
@@ -318,13 +397,14 @@ impl App {
     }
 
     pub fn submit(&mut self, input: Input, name: &str) -> io::Result<()> {
-        if name.is_empty() {
-            return Ok(());
-        }
-        validate_name(name)?;
-        self.check_dir()?;
         let dest = self.dir.join(name);
+        if matches!(input, Input::File | Input::Folder | Input::Rename) {
+            validate_name(name)?;
+            self.check_dir()?;
+        }
         let action = match input {
+            Input::Filter => return self.load(self.dir.clone(), None, self.hidden, name),
+            Input::Jump => return self.load(dest.canonicalize()?, None, self.hidden, ""),
             Input::File => {
                 File::create_new(&dest)?;
                 "Created"
@@ -341,12 +421,15 @@ impl App {
                 "Renamed to"
             }
         };
-        self.load(
+        self.message = format!("{action} {}", display_name(&dest));
+        if let Err(e) = self.load(
             self.dir.clone(),
             Some(&dest),
             self.hidden || name.starts_with('.'),
-        )?;
-        self.message = format!("{action} {}", display_name(&dest));
+            "",
+        ) {
+            self.message.push_str(&format!(" · refresh failed: {e}"));
+        }
         Ok(())
     }
 
@@ -401,5 +484,25 @@ mod tests {
     fn test_cat() {
         let output = cat(Path::new("./test/example.txt")).unwrap();
         assert_eq!(output, "Hello World!\n");
+    }
+
+    #[test]
+    fn names_must_be_single_components() {
+        for name in [
+            "", " ", ".", "..", "thing/", "one/two", "/abs", "a\nb", "a\0",
+        ] {
+            assert!(validate_name(name).is_err(), "{name:?}");
+        }
+        for name in [".dot", "a b", "漢字", "-x", "a;echo"] {
+            assert!(validate_name(name).is_ok(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn labels_distinguish_invalid_bytes_and_escapes() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        assert_eq!(escaped(OsStr::from_bytes(b"\xff")), r"\xff");
+        assert_eq!(escaped(OsStr::new(r"\xff")), r"\\xff");
+        assert!(!escaped(OsStr::new("\x1b[2J")).contains('\x1b'));
     }
 }
