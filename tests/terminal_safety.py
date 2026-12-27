@@ -538,5 +538,86 @@ stty -echo
         self.assertEqual(self.note.read_bytes(), b'keep me')
 
 
+    def test_guard_recreated_empty_dir(self):
+        def replace(_):
+            self.folder.rmdir()
+            self.folder.mkdir()
+        self.note.unlink()
+        self.drive((b'awrong', replace, b'\rq'))
+        self.assertFalse((self.folder / 'wrong').exists())
+
+    def test_guard_hidden_paste_visible(self):
+        self.note.rename(self.folder / '.hidden')
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        self.drive(b'.ky.lpRvisible\rq')
+        self.assertEqual((dest / 'visible').read_bytes(), b'keep me')
+        self.assertTrue((self.folder / '.hidden').exists())
+
+    def test_guard_filter_paste_focus(self):
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        unrelated = dest / 'aa'
+        unrelated.touch()
+        self.drive(b'yjl/aa\rpRnew\rq')
+        self.assertTrue(unrelated.is_file())
+        self.assertEqual((dest / 'new').read_bytes(), b'keep me')
+
+    def test_guard_missing_after_f5(self):
+        (self.folder / 'zz').touch()
+        self.drive((b' ', lambda _: self.note.unlink(), b'\x1b[15~Rok\rq'))
+        self.assertEqual(list(self.folder.iterdir()), [self.folder / 'ok'])
+
+    def test_guard_lateral_arrows(self):
+        (self.folder / 'zz').mkdir()
+        self.drive(b'\x1b[A\x1b[C\x1b[D\x1b[Cafresh\rq')
+        self.assertTrue((self.folder / 'zz/fresh').is_file())
+
+    def test_guard_large_listing(self):
+        for i in range(120):
+            (self.folder / f'row-{i:03}').touch()
+        output = self.drive(b'\x1b[Fq', rows=9, cols=38)
+        self.assertIn('row-119', '\n'.join(screen_rows(output)[2+i] for i in range(4)))
+
+    def test_guard_unreadable_file(self):
+        self.note.chmod(0)
+        self.addCleanup(self.note.chmod, 0o600)
+        if os.access(self.note, os.R_OK):
+            self.skipTest('requires ordinary unprivileged user')
+        rows = screen_rows(self.drive(b'q'))
+        self.assertIn('Cannot read', '\n'.join(rows.values()))
+
+    def test_guard_repeat_default_cancel(self):
+        self.drive(b'D\rD\rDnq')
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+
+    def test_guard_stale_marked_batch(self):
+        z = self.folder / 'zz'
+        z.write_bytes(b'old')
+        def change(_):
+            z.rename(self.base / 'saved')
+            z.write_bytes(b'new')
+        self.drive((b'  D', change, b'yq'))
+        self.assertEqual(z.read_bytes(), b'new')
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+
+    def test_guard_copy_partial_tree(self):
+        tree = self.folder / 'aa'
+        tree.mkdir()
+        os.mkfifo(tree / 'pipe')
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        output = self.drive(b'yklpq')
+        self.assertIn('partial copy', screen_rows(output)[22])
+        self.assertTrue((tree / 'pipe').is_fifo())
+        self.assertFalse((dest / 'aa/pipe').exists())
+
+
+    def test_guard_jump_fifo(self):
+        os.mkfifo(self.folder / 'pipe')
+        self.drive(b'gpipe\raok\rq')
+        self.assertTrue((self.folder / 'ok').is_file())
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

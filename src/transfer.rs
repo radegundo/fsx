@@ -1,5 +1,5 @@
 //! One-shot clipboard. A cut is only a pending rename, never copy + unlink.
-use crate::fsx_func::{App, Entry, directory_id};
+use crate::fsx_func::{App, Entry, directory_id, open_directory};
 use rustix::fs::{
     AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, mkdirat, openat, readlinkat, statat,
     symlinkat,
@@ -52,6 +52,9 @@ impl App {
             .take()
             .ok_or_else(|| io::Error::other("clipboard empty"))?;
         let total = clip.items.len();
+        for item in &clip.items {
+            item.check()?;
+        }
         let mut done = 0;
         let mut failure = None;
         for item in &clip.items {
@@ -68,6 +71,12 @@ impl App {
         }
         let verb = if clip.cut { "Moved" } else { "Copied" };
         self.message = format!("{verb} {done}/{total}");
+        let pasted = &clip.items[..done];
+        let show_hidden = pasted.iter().any(|entry| entry.label.starts_with('.'));
+        let first = pasted
+            .first()
+            .and_then(|entry| entry.path.file_name())
+            .map(|name| self.dir.join(name));
         if let Some(error) = failure {
             self.message.push_str(&format!(" · {error}"));
             if !clip.cut {
@@ -76,7 +85,11 @@ impl App {
             clip.items.drain(..done);
             self.clipboard = Some(clip);
         }
-        if let Err(e) = self.refresh(self.hidden) {
+        let refresh = match first {
+            Some(path) => self.reveal(&path, show_hidden),
+            None => self.refresh(self.hidden),
+        };
+        if let Err(e) = refresh {
             self.message.push_str(&format!(" · refresh failed: {e}"));
         }
         Ok(())
@@ -106,8 +119,8 @@ fn transfer(item: &Entry, dir: &Path, cut: bool) -> io::Result<()> {
     if cut {
         return item.move_to(&dir.join(name));
     }
-    let from = File::open(parent)?;
-    let to = File::open(dir)?;
+    let from = open_directory(parent)?;
+    let to = open_directory(dir)?;
     item.check()?;
     copy_entry(&from, &to, name, 0)
 }

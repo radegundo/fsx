@@ -365,7 +365,18 @@ fn listing(
     state: &mut ListState,
     marked: Option<&std::collections::BTreeSet<PathBuf>>,
 ) {
-    let rows = items.iter().map(|item| {
+    // Build widgets only for the visible window, keeping the logical cursor
+    // in the complete snapshot across both scrolling and terminal resizes.
+    let height = usize::from(area.height.saturating_sub(2));
+    let selected = state.selected().unwrap_or_default();
+    let start = state
+        .offset()
+        .min(selected)
+        .max((selected + 1).saturating_sub(height))
+        .min(items.len().saturating_sub(height));
+    *state.offset_mut() = start;
+    let mut visible = ListState::default().with_selected(state.selected().map(|i| i - start));
+    let rows = items.iter().skip(start).take(height).map(|item| {
         let selected = marked.is_some_and(|set| set.contains(&item.path));
         let prefix = if selected { "* " } else { "  " };
         let suffix = if item.directory {
@@ -403,5 +414,5 @@ fn listing(
         } else {
             Style::new().on_dark_gray()
         });
-    frame.render_stateful_widget(list, area, state);
+    frame.render_stateful_widget(list, area, &mut visible);
 }

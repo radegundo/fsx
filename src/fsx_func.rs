@@ -28,6 +28,12 @@ fn identity(m: &Metadata) -> Identity {
     Identity(m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
 }
 
+pub fn open_directory(path: &Path) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    Ok(open(path, flags, Mode::empty())?.into())
+}
+
 pub fn directory_id(path: &Path) -> io::Result<(u64, u64)> {
     let m = fs::metadata(path)?;
     Ok((m.dev(), m.ino()))
@@ -233,7 +239,7 @@ pub enum Mode {
 pub struct App {
     pub clipboard: Option<crate::transfer::Clipboard>,
     pub dir: PathBuf,
-    dir_id: (u64, u64),
+    directory: File,
     pub items: Vec<Entry>,
     pub parent: Vec<Entry>,
     pub cursor: ListState,
@@ -251,7 +257,7 @@ impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
             clipboard: None,
-            dir_id: directory_id(&dir)?,
+            directory: open_directory(&dir)?,
             dir: dir.clone(),
             items: vec![],
             parent: vec![],
@@ -277,7 +283,7 @@ impl App {
         hidden: bool,
         filter: &str,
     ) -> io::Result<()> {
-        let id = directory_id(&dir)?;
+        let directory = open_directory(&dir)?;
         let mut items = entries(&dir, hidden)?;
         if !filter.is_empty() {
             let needle = filter.to_lowercase();
@@ -298,7 +304,7 @@ impl App {
         self.parent = parent;
         self.filter = filter.into();
         self.hidden = hidden;
-        self.dir_id = id;
+        self.directory = directory;
         self.dir = dir;
         self.items = items;
         self.marked.clear();
@@ -366,6 +372,11 @@ impl App {
         )
     }
 
+    pub fn reveal(&mut self, path: &Path, show_hidden: bool) -> io::Result<()> {
+        self.marked.clear();
+        self.load(self.dir.clone(), Some(path), self.hidden || show_hidden, "")
+    }
+
     pub fn cycle_sort(&mut self) -> io::Result<()> {
         let previous = self.sort;
         self.sort = match previous {
@@ -390,7 +401,10 @@ impl App {
     }
 
     pub fn check_dir(&self) -> io::Result<()> {
-        if self.dir_id != directory_id(&self.dir)? {
+        // Keep the original directory open so an unlinked inode cannot be
+        // recycled under us, even in an empty directory.
+        let original = self.directory.metadata()?;
+        if (original.dev(), original.ino()) != directory_id(&self.dir)? {
             return Err(io::Error::other("directory changed; refresh first"));
         }
         Ok(())
@@ -422,12 +436,7 @@ impl App {
             }
         };
         self.message = format!("{action} {}", display_name(&dest));
-        if let Err(e) = self.load(
-            self.dir.clone(),
-            Some(&dest),
-            self.hidden || name.starts_with('.'),
-            "",
-        ) {
+        if let Err(e) = self.reveal(&dest, name.starts_with('.')) {
             self.message.push_str(&format!(" · refresh failed: {e}"));
         }
         Ok(())
@@ -454,6 +463,10 @@ impl App {
 
     pub fn trash(&mut self, items: &[Entry]) -> io::Result<()> {
         self.check_dir()?;
+        // Bail out before moving anything if a later target is already stale.
+        for item in items {
+            item.check()?;
+        }
         let mut done = 0;
         let mut failure = None;
         for item in items {
