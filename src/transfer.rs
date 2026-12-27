@@ -1,5 +1,5 @@
 //! One-shot clipboard. A cut is only a pending rename, never copy + unlink.
-use crate::fsx_func::{App, Entry, directory_id, open_directory};
+use crate::fsx_func::{App, Entry, checked_batch, directory_id, open_directory};
 use rustix::fs::{
     AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, mkdirat, openat, readlinkat, statat,
     symlinkat,
@@ -52,23 +52,10 @@ impl App {
             .take()
             .ok_or_else(|| io::Error::other("clipboard empty"))?;
         let total = clip.items.len();
-        for item in &clip.items {
-            item.check()?;
-        }
-        let mut done = 0;
-        let mut failure = None;
-        for item in &clip.items {
-            match self
-                .check_dir()
-                .and_then(|_| transfer(item, &self.dir, clip.cut))
-            {
-                Ok(()) => done += 1,
-                Err(e) => {
-                    failure = Some(format!("{e} · {}", item.label));
-                    break;
-                }
-            }
-        }
+        let (done, failure) = checked_batch(&mut clip.items, clip.cut, |item| {
+            self.check_dir()?;
+            transfer(item, &self.dir, clip.cut)
+        })?;
         let verb = if clip.cut { "Moved" } else { "Copied" };
         self.message = format!("{verb} {done}/{total}");
         let pasted = &clip.items[..done];
@@ -78,7 +65,8 @@ impl App {
             .and_then(|entry| entry.path.file_name())
             .map(|name| self.dir.join(name));
         if let Some(error) = failure {
-            self.message.push_str(&format!(" · {error}"));
+            self.message
+                .push_str(&format!(" · {error} · {}", clip.items[done].label));
             if !clip.cut {
                 self.message.push_str(" · check for partial copy");
             }

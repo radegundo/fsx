@@ -148,12 +148,12 @@ impl App {
                     self.mode = Mode::Prompt(input, name);
                 }
             },
-            Mode::Trash(items) => {
+            Mode::Trash(mut items) => {
                 if key.code == Char('y')
                     && key.modifiers.is_empty()
                     && key.kind == KeyEventKind::Press
                 {
-                    self.trash(&items)?;
+                    self.trash(&mut items)?;
                 } else {
                     self.message = "Trash cancelled".into();
                 }
@@ -236,7 +236,7 @@ impl App {
             let block = Block::bordered()
                 .red()
                 .title(format!(" Trash {}? ", items.len()));
-            let list = List::new(items.iter().map(|t| format!(" \"{}\"", t.label))).block(block);
+            let list = List::new(items.iter().map(trash_row)).block(block);
             frame.render_widget(list, body);
             let msg = if fits {
                 " y confirm · other: cancel"
@@ -349,12 +349,24 @@ fn tail(text: &str, width: u16) -> String {
     format!("…{}", &text[start..])
 }
 
+fn trash_row(item: &Entry) -> String {
+    format!(" \"{}\"", item.label)
+}
+
 fn trash_fits(items: &[Entry], area: Rect) -> bool {
     // Header, status, key bar and two border rows are unavailable.
     items.len() + 5 <= usize::from(area.height)
-        && items
-            .iter()
-            .all(|t| Line::from(t.label.as_str()).width() + 5 <= usize::from(area.width))
+        && items.iter().all(|item| {
+            // Ratatui paints grapheme by grapheme. Whole-string width can
+            // contract adjacent symbols (e.g. Arabic lam + alef). Require the
+            // actual quoted row, including its closing quote and both borders.
+            let row = Span::raw(trash_row(item));
+            let painted: usize = row
+                .styled_graphemes(Style::default())
+                .map(|g| Span::raw(g.symbol).width())
+                .sum();
+            painted.max(row.width()) + 2 <= usize::from(area.width)
+        })
 }
 
 fn listing(

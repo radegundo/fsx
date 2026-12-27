@@ -9,6 +9,9 @@ use std::{
 
 use ratatui::widgets::ListState;
 
+mod batch;
+pub(crate) use batch::checked_batch;
+
 // Keep the native filename for operations; labels are for display only.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -21,7 +24,7 @@ pub struct Entry {
     modified: Option<std::time::SystemTime>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Identity(u64, u64, i64, i64);
 
 fn identity(m: &Metadata) -> Identity {
@@ -461,26 +464,13 @@ impl App {
         }
     }
 
-    pub fn trash(&mut self, items: &[Entry]) -> io::Result<()> {
+    pub fn trash(&mut self, items: &mut [Entry]) -> io::Result<()> {
         self.check_dir()?;
-        // Bail out before moving anything if a later target is already stale.
-        for item in items {
-            item.check()?;
-        }
-        let mut done = 0;
-        let mut failure = None;
-        for item in items {
-            match item.trash() {
-                Ok(()) => done += 1,
-                Err(e) => {
-                    failure = Some(format!("{}: {e}", item.label));
-                    break;
-                }
-            }
-        }
+        let (done, failure) = checked_batch(items, true, Entry::trash)?;
         self.message = format!("Trashed {done}/{}", items.len());
         if let Some(error) = failure {
-            self.message.push_str(&format!(" · {error}"));
+            self.message
+                .push_str(&format!(" · {}: {error}", items[done].label));
         }
         if let Err(e) = self.refresh(self.hidden) {
             self.message.push_str(&format!(" · refresh failed: {e}"));
