@@ -2,8 +2,14 @@
 name = "fsx"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
+description = "Keyboard-driven Linux file manager with three panes and native Kitty previews"
+repository = "https://github.com/radegundo/fsx"
 
 [dependencies]
+base64 = "0.22.1"
+flate2 = "1"
+image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 color-eyre = "0.6.5"
 crossterm = "0.29.0"
 ratatui = "0.29.0"

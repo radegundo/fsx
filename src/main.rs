@@ -12,6 +12,7 @@ use ratatui::{
 mod commands;
 mod finder;
 mod fsx_func;
+mod graphics;
 mod inspect;
 mod launch;
 mod navigation;
@@ -38,22 +39,27 @@ fn compact(area: Rect) -> bool {
 
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal, session: &Session) -> io::Result<()> {
+        let mut images = graphics::Graphics::new();
         loop {
             if let Some(view) = &mut self.inspect {
                 view.prepare(terminal.size()?);
             }
             let scanning =
                 self.finder_tick() || self.inspect.as_ref().is_some_and(inspect::Inspect::busy);
-            let area = terminal.draw(|frame| self.render(frame))?.area;
+            images.begin_frame();
+            let area = terminal.draw(|frame| self.render(frame, &mut images))?.area;
+            images.paint()?;
             if compact(area) {
                 self.mode = Mode::Browse;
             }
-            if scanning && session.busy_timeout()? {
+            if (scanning || images.loading()) && session.busy_timeout()? {
                 continue;
             }
-            let Some(event) = session.next_event()? else {
+            let Some(event) = session.next_event(area)? else {
                 return Ok(());
             };
+            // Remove the placement before any prompt, child process or resize.
+            images.clear()?;
             if self.transfers.active() {
                 if self.transfer_event(event, area, terminal, session)? {
                     return Ok(());
@@ -238,7 +244,7 @@ impl App {
         Ok(false)
     }
 
-    fn render(&mut self, frame: &mut Frame) {
+    fn render(&mut self, frame: &mut Frame, images: &mut graphics::Graphics) {
         if let Some(finder) = &self.finder {
             finder.render(frame, self.hidden);
             return;
@@ -353,7 +359,7 @@ impl App {
                 .current()
                 .map_or_else(|| " Preview ".into(), |item| format!(" {} ", item.label));
             frame.render_widget(
-                Paragraph::new(self.preview.as_str()).block(
+                Paragraph::new(images.preview(self, right).unwrap_or(&self.preview)).block(
                     Block::bordered()
                         .title(title)
                         .border_style(Style::new().dark_gray()),

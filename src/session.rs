@@ -79,10 +79,16 @@ impl Session {
         Ok(!self.stopping() && !event::poll(Duration::from_millis(40))?)
     }
 
-    pub fn next_event(&self) -> io::Result<Option<Event>> {
+    pub fn next_event(&self, drawn: ratatui::layout::Rect) -> io::Result<Option<Event>> {
         while !self.stopping() {
             if event::poll(Duration::from_millis(200))? {
                 return event::read().map(Some);
+            }
+            // Detached sessions may share the PTY but never receive SIGWINCH.
+            // Check on the existing idle tick, without consuming the next key.
+            let (cols, rows) = crossterm::terminal::size()?;
+            if (cols, rows) != (drawn.width, drawn.height) {
+                return Ok(Some(Event::Resize(cols, rows)));
             }
         }
         Ok(None)

@@ -94,7 +94,7 @@ pub struct Inspect {
 
 // Never resolve an ancestor symlink, including after a rename. Pin the
 // selected inode without opening a device, pipe or symlink for reading.
-fn pin(entry: &Entry) -> io::Result<(File, File)> {
+pub(crate) fn pin(entry: &Entry) -> io::Result<(File, File)> {
     let path = &entry.path;
     let parent = path
         .parent()

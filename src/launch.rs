@@ -20,6 +20,7 @@ pub fn start() -> io::Result<Option<App>> {
                  --select PATH   Show an entry in its parent, without opening it.\n\
                  -h, --help      Show this help.\n\
                  -V, --version   Show the package version.\n\n\
+                 Kitty: select an image for a preview. FSX_IMAGES=off disables images.\n\
                  In FSX: ? for shortcuts, : for commands, q to quit.\n\
                  t new tab, \\ split, Tab focus, b places, f/F find name/text.\n\
                  V view, I properties, z usage, M batch rename, U undo batch.\n\
