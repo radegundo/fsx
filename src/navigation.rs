@@ -153,7 +153,7 @@ impl Navigation {
         let at = &pane.at;
         let result = at
             .check()
-            .and_then(|_| read_items(&at.dir, at.hidden, &at.filter, at.sort));
+            .and_then(|_| read_items(&at.dir, at.hidden, &at.filter, at.sort, usize::MAX));
         self.peer = match result {
             Ok(items) => {
                 let row = at
@@ -198,12 +198,31 @@ impl App {
     ) -> io::Result<()> {
         let old = (self.dir != dir).then(|| Location::capture(self));
         self.load_snapshot(dir, focus, hidden, filter, expected)?;
+        self.record_change(old);
+        self.navigation.refresh_peer();
+        Ok(())
+    }
+
+    // Finder jumps validate the prospective row before changing the active
+    // pane. Do not trigger an unbounded peer rescan on a bounded reveal.
+    pub(crate) fn reveal_hit(
+        &mut self,
+        dir: PathBuf,
+        path: &Path,
+        limit: usize,
+        verify: impl FnOnce(&File, Option<&Entry>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let old = (self.dir != dir).then(|| Location::capture(self));
+        self.checked_snapshot(dir, Some(path), self.hidden, "", limit, verify)?;
+        self.record_change(old);
+        Ok(())
+    }
+
+    fn record_change(&mut self, old: Option<Location>) {
         if let Some(old) = old {
             push(&mut self.navigation.history.back, old);
             self.navigation.history.forward.clear();
         }
-        self.navigation.refresh_peer();
-        Ok(())
     }
 
     fn restore(&mut self, at: &Location, marks: Vec<Entry>) -> io::Result<()> {

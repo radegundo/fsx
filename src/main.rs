@@ -9,6 +9,7 @@ use ratatui::{
     widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 
+mod finder;
 mod fsx_func;
 mod launch;
 mod navigation;
@@ -38,6 +39,7 @@ Home/End  First/last
 e/o  Edit/open file
 g    Go to directory
 /    Filter · blank clears
+f/F  Find name/text
 s    Name/size/modified
 .    Toggle hidden
 r    Refresh · F5
@@ -60,9 +62,13 @@ q    Quit · Esc cancels";
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal, session: &Session) -> io::Result<()> {
         loop {
+            let scanning = self.finder_tick();
             let area = terminal.draw(|frame| self.render(frame))?.area;
             if compact(area) {
                 self.mode = Mode::Browse;
+            }
+            if scanning && session.finder_timeout()? {
+                continue;
             }
             let Some(event) = session.next_event()? else {
                 return Ok(());
@@ -86,6 +92,12 @@ impl App {
             }
             if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
                 return Ok(());
+            }
+            if self.finder.is_some() {
+                if terminal.size()? == area.as_size() || key.code == KeyCode::Esc {
+                    self.finder_key(key, area);
+                }
+                continue;
             }
             // Never act on a destructive prompt that was not visible.
             if compact(area) {
@@ -177,6 +189,13 @@ impl App {
                 Char('h') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.refresh(!self.hidden)?
                 }
+                Char('f' | 'F')
+                    if key.kind == KeyEventKind::Press
+                        && (key.modifiers.is_empty()
+                            || (key.modifiers == KeyModifiers::SHIFT && key.code == Char('F'))) =>
+                {
+                    self.finder = Some(finder::Finder::new(key.code == Char('F')));
+                }
                 Char('?') => self.mode = Mode::Help(0),
                 Char('/') => self.mode = Mode::Prompt(Input::Filter, String::new()),
                 Char('g') => self.mode = Mode::Prompt(Input::Jump, String::new()),
@@ -211,6 +230,10 @@ impl App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
+        if let Some(finder) = &self.finder {
+            finder.render(frame, self.hidden);
+            return;
+        }
         let area = frame.area();
         if compact(area) {
             frame.render_widget(Paragraph::new("FSX · resize or q"), area);

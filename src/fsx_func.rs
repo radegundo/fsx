@@ -114,9 +114,15 @@ impl Entry {
     }
 }
 
-fn entries(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
+fn entries(dir: &Path, hidden: bool, limit: usize) -> io::Result<Vec<Entry>> {
     let mut list = Vec::new();
-    for item in fs::read_dir(dir)? {
+    for (i, item) in fs::read_dir(dir)?.enumerate() {
+        if i >= limit {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "directory snapshot limit",
+            ));
+        }
         let item = item?;
         if hidden || !item.file_name().as_encoded_bytes().starts_with(b".") {
             list.push(Entry::new(item));
@@ -131,8 +137,9 @@ pub(crate) fn read_items(
     hidden: bool,
     filter: &str,
     sort: Sort,
+    limit: usize,
 ) -> io::Result<Vec<Entry>> {
-    let mut items = entries(dir, hidden)?;
+    let mut items = entries(dir, hidden, limit)?;
     if !filter.is_empty() {
         let needle = filter.to_lowercase();
         items.retain(|e| e.label.to_lowercase().contains(&needle));
@@ -263,6 +270,7 @@ pub enum Mode {
 }
 
 pub struct App {
+    pub finder: Option<crate::finder::Finder>,
     pub clipboard: Option<crate::transfer::Clipboard>,
     pub dir: PathBuf,
     pub(crate) directory: Arc<File>,
@@ -283,6 +291,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            finder: None,
             clipboard: None,
             directory: Arc::new(open_directory(&dir)?),
             navigation: Default::default(),
@@ -312,18 +321,36 @@ impl App {
         filter: &str,
         expected: Option<(u64, u64)>,
     ) -> io::Result<()> {
+        self.checked_snapshot(dir, focus, hidden, filter, usize::MAX, |file, _| {
+            let m = file.metadata()?;
+            if expected.is_some_and(|want| want != (m.dev(), m.ino())) {
+                return Err(io::Error::other("directory changed; refresh first"));
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn checked_snapshot(
+        &mut self,
+        dir: PathBuf,
+        focus: Option<&Path>,
+        hidden: bool,
+        filter: &str,
+        limit: usize,
+        verify: impl FnOnce(&File, Option<&Entry>) -> io::Result<()>,
+    ) -> io::Result<()> {
         let directory = open_directory(&dir)?;
-        let items = read_items(&dir, hidden, filter, self.sort)?;
+        let items = read_items(&dir, hidden, filter, self.sort, limit)?;
         let parent = dir
             .parent()
-            .and_then(|p| entries(p, hidden).ok())
+            .and_then(|p| entries(p, hidden, limit).ok())
             .unwrap_or_default();
-        let row = focus
-            .and_then(|path| items.iter().position(|item| item.path == path))
-            .unwrap_or(0);
+        let row = focus.and_then(|path| items.iter().position(|item| item.path == path));
+        verify(&directory, row.map(|i| &items[i]))?;
+        let row = row.unwrap_or(0);
         let meta = directory.metadata()?;
         let id = (meta.dev(), meta.ino());
-        if expected.is_some_and(|want| want != id) || directory_id(&dir)? != id {
+        if directory_id(&dir)? != id {
             return Err(io::Error::other("directory changed; refresh first"));
         }
         self.parent_cursor =
