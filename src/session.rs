@@ -59,7 +59,7 @@ impl Session {
         raw.and(screen)
     }
 
-    pub fn finder_timeout(&self) -> io::Result<bool> {
+    pub fn busy_timeout(&self) -> io::Result<bool> {
         Ok(!self.stop.load(Ordering::Relaxed) && !event::poll(Duration::from_millis(40))?)
     }
 

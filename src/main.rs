@@ -11,6 +11,7 @@ use ratatui::{
 
 mod finder;
 mod fsx_func;
+mod inspect;
 mod launch;
 mod navigation;
 mod organize;
@@ -38,6 +39,9 @@ h    Parent · ←/Backspace
 l    Enter folder · →/Enter
 Home/End  First/last
 e/o  Edit/open file
+V    Text/hex viewer
+I    Properties
+z    Folder disk usage
 g    Go to directory
 /    Filter · blank clears
 f/F  Find name/text
@@ -66,12 +70,16 @@ q    Quit · Esc cancels";
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal, session: &Session) -> io::Result<()> {
         loop {
-            let scanning = self.finder_tick();
+            if let Some(view) = &mut self.inspect {
+                view.prepare(terminal.size()?);
+            }
+            let scanning =
+                self.finder_tick() || self.inspect.as_ref().is_some_and(inspect::Inspect::busy);
             let area = terminal.draw(|frame| self.render(frame))?.area;
             if compact(area) {
                 self.mode = Mode::Browse;
             }
-            if scanning && session.finder_timeout()? {
+            if scanning && session.busy_timeout()? {
                 continue;
             }
             let Some(event) = session.next_event()? else {
@@ -97,6 +105,12 @@ impl App {
             }
             if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
                 return Ok(());
+            }
+            if let Some(view) = &mut self.inspect {
+                if view.key(key, compact(area)) {
+                    self.inspect = None;
+                }
+                continue;
             }
             if self.finder.is_some() {
                 if terminal.size()? == area.as_size() || key.code == KeyCode::Esc {
@@ -134,6 +148,10 @@ impl App {
                     .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL)
                     && key.code != KeyCode::Char('h')
                 {
+                    continue;
+                }
+                if let Some(view) = inspect::Inspect::open(self, key) {
+                    self.inspect = Some(view);
                     continue;
                 }
                 if matches!(key.code, KeyCode::Char('e' | 'o')) {
@@ -249,6 +267,10 @@ impl App {
         }
         if compact(area) {
             frame.render_widget(Paragraph::new("FSX · resize or q"), area);
+            return;
+        }
+        if let Some(view) = &self.inspect {
+            view.draw(frame);
             return;
         }
         let [header, body, status, keys] = Layout::vertical([

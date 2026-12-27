@@ -274,6 +274,7 @@ pub enum Mode {
 }
 
 pub struct App {
+    pub inspect: Option<crate::inspect::Inspect>,
     pub organize: crate::organize::State,
     pub finder: Option<crate::finder::Finder>,
     pub clipboard: Option<crate::transfer::Clipboard>,
@@ -296,6 +297,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            inspect: None,
             organize: Default::default(),
             finder: None,
             clipboard: None,
@@ -469,11 +471,20 @@ impl App {
         }
     }
 
+    pub fn check_directory_handle(&self, file: &File) -> io::Result<()> {
+        let opened = file.metadata()?;
+        self.check_directory_id((opened.dev(), opened.ino()))
+    }
+
     pub fn check_dir(&self) -> io::Result<()> {
+        self.check_directory_id(directory_id(&self.dir)?)
+    }
+
+    fn check_directory_id(&self, id: (u64, u64)) -> io::Result<()> {
         // Keep the original directory open so an unlinked inode cannot be
         // recycled under us, even in an empty directory.
         let original = self.directory.metadata()?;
-        if (original.dev(), original.ino()) != directory_id(&self.dir)? {
+        if (original.dev(), original.ino()) != id {
             return Err(io::Error::other("directory changed; refresh first"));
         }
         Ok(())
