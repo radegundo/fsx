@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -14,6 +15,23 @@ import time
 import unittest
 
 BINARY = Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/fsx').resolve(strict=True)
+
+
+def screen_rows(output):
+    """Replay Ratatui's cursor-addressed diffs for ASCII status assertions."""
+    row = col = 0
+    lines = {}
+    for part in re.split(r'(\x1b\[[0-9;?]*[a-zA-Z])', output.decode(errors='replace')):
+        if part.startswith('\x1b['):
+            if part.endswith('H'):
+                row, col = (int(n) - 1 for n in part[2:-1].split(';'))
+            elif part.endswith('2J'):
+                lines.clear()
+        elif part:
+            old = lines.get(row, '').ljust(col)
+            lines[row] = old[:col] + part + old[col + len(part):]
+            col += len(part)
+    return lines
 
 
 class TerminalSafety(unittest.TestCase):
@@ -223,6 +241,102 @@ class TerminalSafety(unittest.TestCase):
             self.folder.mkdir()
         self.drive((b'awrong', replace, b'\rq'))
         self.assertFalse((self.folder / 'wrong').exists())
+
+
+    def test_copy_tree_and_file(self):
+        tree = self.folder / 'aa'
+        nested = tree / 'deep'
+        nested.mkdir(parents=True)
+        (nested / '.hidden').write_bytes(b'\x00data')
+        (tree / 'loop').symlink_to('.')
+        (tree / 'broken').symlink_to('../gone')
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        self.drive(b'  ylpq')
+        self.assertEqual((dest / 'aa/deep/.hidden').read_bytes(), b'\x00data')
+        self.assertEqual(os.readlink(dest / 'aa/loop'), '.')
+        self.assertEqual(os.readlink(dest / 'aa/broken'), '../gone')
+        self.assertEqual((dest / 'note').read_bytes(), self.note.read_bytes())
+
+    def test_cut_multiple(self):
+        tree = self.folder / 'aa'
+        tree.mkdir()
+        (tree / 'f').write_bytes(b'tree')
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        self.drive(b'  xlppq')
+        self.assertFalse(tree.exists())
+        self.assertFalse(self.note.exists())
+        self.assertEqual((dest / 'aa/f').read_bytes(), b'tree')
+        self.assertEqual((dest / 'note').read_bytes(), b'keep me')
+
+    def test_cut_partial_collision(self):
+        first = self.folder / 'a'
+        first.write_bytes(b'one')
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        (dest / 'note').symlink_to(self.other)
+        output = self.drive(b'  xlpq')
+        self.assertIn(b'1/2', output)
+        self.assertEqual((dest / 'a').read_bytes(), b'one')
+        self.assertFalse(first.exists())
+        self.assertTrue((dest / 'note').is_symlink())
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+        self.assertEqual(self.other.read_bytes(), b'different contents')
+
+    def test_copy_no_merge_or_overwrite(self):
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        (dest / 'note').write_bytes(b'original')
+        (dest / 'a').mkdir()
+        (self.folder / 'a').mkdir()
+        (self.folder / 'a/new').touch()
+        self.drive(b'  ylpq')
+        self.assertFalse((dest / 'a/new').exists())
+        self.drive(b'jyjlpq')
+        self.assertEqual((dest / 'note').read_bytes(), b'original')
+
+    def test_copy_descendant_alias_and_self(self):
+        src = self.folder / 'a'
+        (src / 'inner').mkdir(parents=True)
+        (self.folder / 'z').symlink_to(src / 'inner')
+        output = self.drive(b'ypjjlpq')
+        self.assertIn('destination inside source', screen_rows(output)[22])
+        self.assertEqual(list((src / 'inner').iterdir()), [])
+
+    def test_copy_special(self):
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        os.mkfifo(self.folder / 'a')
+        output = self.drive(b'yklpq')
+        self.assertIn('cannot copy special file', screen_rows(output)[22])
+        self.assertFalse((dest / 'a').exists())
+
+    def test_cut_stale(self):
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        def replace(_):
+            self.note.rename(self.base / 'saved')
+            self.note.write_bytes(b'replacement')
+        self.drive((b'xjl', replace, b'pq'))
+        self.assertEqual(self.note.read_bytes(), b'replacement')
+        self.assertFalse((dest / 'note').exists())
+
+    def test_copy_raw_link(self):
+        link = self.folder / os.fsdecode(b'a\xfe')
+        link.symlink_to(self.other)
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        self.drive(b'yklpq')
+        self.assertTrue((dest / link.name).is_symlink())
+        self.assertEqual((dest / link.name).readlink(), self.other)
+
+    def test_cut_cancel(self):
+        dest = self.folder / 'zz'
+        dest.mkdir()
+        self.drive(b'xujlpq')
+        self.assertEqual(self.note.read_bytes(), b'keep me')
+        self.assertEqual(list(dest.iterdir()), [])
 
 
 if __name__ == '__main__':

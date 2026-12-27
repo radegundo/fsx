@@ -10,6 +10,7 @@ use ratatui::{
 };
 
 mod fsx_func;
+mod transfer;
 use fsx_func::{App, Entry, Input, Mode, escaped};
 
 fn main() -> color_eyre::Result<()> {
@@ -111,6 +112,14 @@ impl App {
                 Char('R') if self.current().is_some() => {
                     self.mode = Mode::Prompt(Input::Rename, String::new())
                 }
+                Char('y') => self.stage(false)?,
+                Char('x') => self.stage(true)?,
+                Char('p') => self.paste()?,
+                Char('u') => {
+                    self.clipboard = None;
+                    self.marked.clear();
+                    self.message = "Clipboard and marks cleared".into();
+                }
                 Char('D') if key.kind == KeyEventKind::Press => self.ask_trash(),
                 _ => (),
             },
@@ -205,7 +214,10 @@ impl App {
             Mode::Browse => {
                 let info = if self.message.is_empty() {
                     format!(
-                        " {} marked · {}",
+                        " {}{} marked · {}",
+                        self.clipboard
+                            .as_ref()
+                            .map_or_else(String::new, |c| format!("{} · ", c.label())),
                         self.marked.len(),
                         self.current()
                             .map_or("No visible entries", |entry| &entry.label)

@@ -26,7 +26,7 @@ fn identity(m: &Metadata) -> Identity {
     Identity(m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
 }
 
-fn directory_id(path: &Path) -> io::Result<(u64, u64)> {
+pub fn directory_id(path: &Path) -> io::Result<(u64, u64)> {
     let m = fs::metadata(path)?;
     Ok((m.dev(), m.ino()))
 }
@@ -192,6 +192,7 @@ pub enum Mode {
 }
 
 pub struct App {
+    pub clipboard: Option<crate::transfer::Clipboard>,
     pub dir: PathBuf,
     dir_id: (u64, u64),
     pub items: Vec<Entry>,
@@ -208,6 +209,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            clipboard: None,
             dir_id: directory_id(&dir)?,
             dir: dir.clone(),
             items: vec![],
@@ -350,8 +352,8 @@ impl App {
         Ok(())
     }
 
-    pub fn ask_trash(&mut self) {
-        let items: Vec<_> = if self.marked.is_empty() {
+    pub fn targets(&self) -> Vec<Entry> {
+        if self.marked.is_empty() {
             self.current().cloned().into_iter().collect()
         } else {
             self.items
@@ -359,7 +361,11 @@ impl App {
                 .filter(|item| self.marked.contains(&item.path))
                 .cloned()
                 .collect()
-        };
+        }
+    }
+
+    pub fn ask_trash(&mut self) {
+        let items = self.targets();
         if !items.is_empty() {
             self.mode = Mode::Trash(items);
         }
