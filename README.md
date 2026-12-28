@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="docs/guide.md#keyboard">Keys</a> ·
   <a href="docs/guide.md#kitty-previews">Kitty previews</a> ·
   <a href="docs/guide.md#safety-and-limits">Safety</a>
@@ -35,6 +36,13 @@ cargo run --release --locked -- --select docs/assets/last-light.png
 
 PNG, JPEG, GIF and WebP previews appear automatically. Other terminals keep the
 text and hex preview. Use `FSX_IMAGES=off` to disable graphics.
+
+## Screenshots
+
+| Split view | Command palette |
+| :--- | :--- |
+| [![FSX in Kitty with two prints staged for copying and the destination pane in focus](docs/assets/split.png)](docs/assets/split.png) | [![FSX command palette listing actions, shortcuts and descriptions in Kitty](docs/assets/commands.png)](docs/assets/commands.png) |
+| Press `\` to split, then Tab to switch sides. | Press `:` and type to find a command. |
 
 ## A few moves worth learning
 
