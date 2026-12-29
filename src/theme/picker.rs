@@ -75,7 +75,7 @@ impl Picker {
                 self.query.pop();
                 self.filter();
             }
-            Char(c) if c.is_ascii_alphanumeric() && self.query.len() < 16 => {
+            Char(c) if (c.is_ascii_alphanumeric() || c == '-') && self.query.len() < 16 => {
                 self.query.push(c.to_ascii_lowercase());
                 self.filter();
             }
@@ -160,7 +160,7 @@ impl Picker {
             } else {
                 " "
             };
-            let mut line = Line::from(format!(" {marker} {:12} {:8}", theme.name, theme.family));
+            let mut line = Line::from(format!(" {marker} {:13} {:8}", theme.name, theme.family));
             if menu.width >= 38 {
                 let colors = palette(id);
                 for slot in [6, 7, 8, 9, 10] {

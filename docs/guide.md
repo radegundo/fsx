@@ -102,9 +102,14 @@ terminal-native fallback. On basic terminals the themes share that fallback.
 
 | Family | Names |
 | :--- | :--- |
-| Dark | `harbor`, `aurora`, `ember`, `orchid`, `tidepool`, `dusk`, `cobalt`, `rosewood`, `graphite`, `matcha`, `violet`, `canyon`, `lagoon`, `mulberry`, `tundra`, `emberglass`, `espresso`, `blueprint`, `cherry`, `midnight` |
-| Light | `paper`, `linen`, `cloud`, `porcelain`, `lemonade`, `pistachio`, `glacier`, `petal`, `sandstone`, `lavender` |
+| Dark | `harbor`, `aurora`, `ember`, `orchid`, `tidepool`, `dusk`, `cobalt`, `rosewood`, `graphite`, `matcha`, `violet`, `canyon`, `lagoon`, `mulberry`, `tundra`, `emberglass`, `espresso`, `blueprint`, `cherry`, `midnight`, `gruvbox` |
+| Light | `paper`, `linen`, `cloud`, `porcelain`, `lemonade`, `pistachio`, `glacier`, `petal`, `sandstone`, `lavender`, `gruvbox-light` |
 | High contrast | `eclipse`, `daylight`, `phosphor`, `amber`, `carbon`, `newsprint` |
+
+To compare the two [Gruvbox](https://github.com/morhetz/gruvbox) variants,
+press `T`, type `gruv` and use ↑/↓. Try `FSX_THEME=gruvbox fsx` for dark or
+`FSX_THEME=gruvbox-light fsx` for light. FSX adapts morhetz’s palette for
+readability in both true color and 256 colors.
 
 `fsx --list-themes` prints the names and families without opening a terminal UI.
 For a temporary starting color, run `FSX_THEME=paper fsx`. A recognized environment

@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#themes">36 themes</a> ·
+  <a href="#themes">38 themes</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="docs/guide.md#keyboard">Keys</a> ·
   <a href="docs/guide.md#kitty-previews">Kitty previews</a> ·
@@ -56,9 +56,12 @@ choice; **Esc** restores the previous look. The picker never changes your termin
 | [![Violet workspace with pink folder names](docs/assets/orchid.png)](docs/assets/orchid.png) | [![Paper with blue highlights and a white background](docs/assets/paper.png)](docs/assets/paper.png) |
 | **Ember · dark** | **Phosphor · high contrast** |
 | [![Warm copper file list in Ember](docs/assets/ember.png)](docs/assets/ember.png) | [![Bright green highlights with Phosphor](docs/assets/phosphor.png)](docs/assets/phosphor.png) |
+| **Gruvbox · dark** | **Gruvbox Light** |
+| [![Gruvbox with amber highlights on charcoal](docs/assets/gruvbox.png)](docs/assets/gruvbox.png) | [![Gruvbox Light with rust highlights on cream](docs/assets/gruvbox-light.png)](docs/assets/gruvbox-light.png) |
 
-Run `fsx --list-themes` to see every name, or try `FSX_THEME=orchid fsx` for
-one session. [All 36 themes and how saving works](docs/guide.md#themes).
+Type `gruv` in the picker to compare both variants. Run `fsx --list-themes`
+to see every name, or try `FSX_THEME=gruvbox fsx` for
+one session. [All 38 themes and how saving works](docs/guide.md#themes).
 
 ## Screenshots
 
