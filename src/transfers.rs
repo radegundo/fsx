@@ -21,7 +21,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use tree::{Anchor, Node, context, occupied};
+use tree::{Anchor, Node, ReviewWatch, context, occupied};
 
 // ASCII review rows make cell counts exact, including controls, ambiguous
 // Unicode widths, invalid bytes, quotes, and literal backslashes.
@@ -48,6 +48,7 @@ struct Plan {
     rows: Vec<Row>,
     cursor: usize,
     directories: HashSet<(u64, u64)>,
+    watch: ReviewWatch,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -145,6 +146,7 @@ impl Plan {
             rows: Vec::new(),
             cursor: 0,
             directories: HashSet::new(),
+            watch: ReviewWatch::new()?,
         };
         plan.check_dirs()?;
         let target_device = rustix::fs::fstat(&plan.to.file)?.st_dev;
@@ -158,7 +160,8 @@ impl Plan {
                 return Err(io::Error::other("mixed source parents"));
             }
             entry.check()?;
-            let node = Node::scan(&plan.from.file, name, 0, pulse).map_err(|e| context(name, e))?;
+            let node = Node::scan(&plan.from.file, name, 0, pulse, &plan.watch)
+                .map_err(|e| context(name, e))?;
             entry.check()?;
             operation.check_devices(node.id().0, target_device)?;
             if operation == Operation::Move && !seen.insert(node.id()) {
@@ -182,6 +185,7 @@ impl Plan {
             plan.keep_both(pulse)?;
         }
         plan.totals()?;
+        plan.watch.check()?;
         plan.cursor = plan
             .rows
             .iter()
@@ -287,6 +291,9 @@ impl Plan {
                     .map_err(|e| context(&row.source.name, e))?;
             }
         }
+        // Apply the guard to the entire review (including skipped conflicts)
+        // before any writes. Our own moves can generate subsequent events.
+        self.watch.check()?;
         let moving = self.operation == Operation::Move;
         pulse.phase = if moving { "Moving" } else { "Copying" };
         for row in &self.rows {
@@ -415,7 +422,12 @@ fn panel(frame: &mut Frame, title: &str, text: &str, keys: &str, offset: usize) 
     let wrapped = lines(text, area.width);
     let n = usize::from(body.height);
     let start = offset.min(wrapped.len().saturating_sub(n));
-    frame.render_widget(Paragraph::new(title).black().on_cyan(), header);
+    frame.render_widget(
+        Paragraph::new(title)
+            .fg(crate::theme::inverse())
+            .bg(crate::theme::mint()),
+        header,
+    );
     frame.render_widget(
         Paragraph::new(
             wrapped[start..]
@@ -427,7 +439,12 @@ fn panel(frame: &mut Frame, title: &str, text: &str, keys: &str, offset: usize) 
         ),
         body,
     );
-    frame.render_widget(Paragraph::new(keys).black().on_gray(), footer);
+    frame.render_widget(
+        Paragraph::new(keys)
+            .fg(crate::theme::ink())
+            .bg(crate::theme::band()),
+        footer,
+    );
 }
 
 impl Transfers {

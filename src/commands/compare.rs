@@ -29,10 +29,10 @@ impl Status {
         match self {
             Self::Here => ("Here only", theme::mint()),
             Self::There => ("There only", theme::sky()),
-            Self::Type => ("Type differs", Color::LightRed),
+            Self::Type => ("Type differs", theme::danger()),
             Self::Size => ("Size differs", theme::gold()),
-            Self::SameSize => ("Same size", Color::Gray),
-            Self::Both => ("Both present", Color::Gray),
+            Self::SameSize => ("Same size", theme::muted()),
+            Self::Both => ("Both present", theme::muted()),
         }
     }
 }
@@ -267,7 +267,7 @@ impl Comparison {
             Line::from(vec![
                 Span::raw(format!(" {label:14}")).fg(color).bold(),
                 Span::raw(text),
-                Span::raw(meta).gray(),
+                Span::raw(meta).fg(theme::muted()),
             ])
         });
         let mut state =

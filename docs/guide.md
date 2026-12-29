@@ -1,6 +1,6 @@
 # FSX · field guide
 
-[Overview](../README.md) · [Keyboard](#keyboard) · [Kitty previews](#kitty-previews) · [Workflows](#workflows) · [Safety](#safety-and-limits)
+[Overview](../README.md) · [Keyboard](#keyboard) · [Themes](#themes) · [Kitty previews](#kitty-previews) · [Workflows](#workflows) · [Safety](#safety-and-limits)
 
 A keyboard-driven Linux file manager built with Rust, Ratatui and Crossterm.
 Browse the parent, current directory and preview side by side. Narrow terminals
@@ -62,6 +62,7 @@ These tools are optional; missing programs produce a status message.
 | `u` | Clear marks and clipboard without changing files |
 | `D` | Review marked entries or the current entry for Trash |
 | `:` / `?` | Command palette / read-only shortcuts; Esc closes |
+| `T` | [Themes](#themes): preview with ↑/↓, type to filter, Tab for family, Enter saves, Esc cancels |
 | `q`, Esc | Quit when browsing; Esc cancels prompts. Ctrl+C exits FSX. |
 
 For example, mark two files with Space, press `y`, navigate to another
@@ -83,6 +84,38 @@ with the file list visible again. Reopen the prompt and retype the value.
 A staged Copy or Cut is still available; press `u` in Browse to clear it
 along with any marks. If the editor stays open instead, check the text
 before you submit it.
+
+## Themes
+
+From the file list, press **`T`** or use `:` → `themes` → Enter. Move with ↑/↓,
+Page Up/Down or Home/End. Type part of a name to filter; Backspace deletes one
+letter and Ctrl+U clears the filter. Tab cycles families and clears the query.
+The highlight previews the colors. The `*` marks the previous theme when it is
+not highlighted. Enter saves the highlighted theme and Esc cancels. A resize
+that shows **Input cancelled** discards the preview. Press Esc to return to files.
+
+At 76 columns or wider you can compare colors against your current files and
+marks. On smaller screens the picker fills the window. Image previews return
+after the picker closes. True color gives the closest match. Terminals advertising
+`256color` use approximations, except for Harbor, which retains the original
+terminal-native fallback. On basic terminals the themes share that fallback.
+
+| Family | Names |
+| :--- | :--- |
+| Dark | `harbor`, `aurora`, `ember`, `orchid`, `tidepool`, `dusk`, `cobalt`, `rosewood`, `graphite`, `matcha`, `violet`, `canyon`, `lagoon`, `mulberry`, `tundra`, `emberglass`, `espresso`, `blueprint`, `cherry`, `midnight` |
+| Light | `paper`, `linen`, `cloud`, `porcelain`, `lemonade`, `pistachio`, `glacier`, `petal`, `sandstone`, `lavender` |
+| High contrast | `eclipse`, `daylight`, `phosphor`, `amber`, `carbon`, `newsprint` |
+
+`fsx --list-themes` prints the names and families without opening a terminal UI.
+For a temporary starting color, run `FSX_THEME=paper fsx`. A recognized environment
+value takes priority over a saved choice; otherwise FSX tries the saved value,
+then `harbor`. Opening or cancelling the picker writes nothing.
+
+Enter writes only the theme name to `$XDG_CONFIG_HOME/fsx/theme` (normally
+`~/.config/fsx/theme`). FSX uses the same private directory as bookmarks (0700)
+and a separate file (0600). If you see **session only**, the colors are active
+but saving could not be confirmed. Check permissions, symlinks or an unrecognized
+setting. FSX will not overwrite malformed contents or follow a linked config path.
 
 ## Kitty previews
 
@@ -216,6 +249,14 @@ without consuming the clipboard. Wait for all mappings, then press `y` to
 run. At least 48 columns and room for every row are required. Esc cancels
 review or stops work at a checkpoint. Inspect any partial output before
 retrying. `J` shows recent reviewed jobs (up to 32, session only).
+While you review `P` or `C`, FSX watches the selected files and directories
+with Linux inotify. A reported change, even to a row you skip, stops the
+batch before it starts. Refresh and review again. If a watch cannot be set
+(for example, a watch limit, unreadable file or unavailable `/proc/self/fd`),
+review stops rather than falling back to timestamps alone. This is not a
+lock: avoid concurrent writers, especially on network filesystems and with
+memory-mapped files. Direct `p` does not use this review.
+
 Reviewed jobs reject symlinks and special files, and stop at 256 roots,
 32,768 nodes or depth 64. Reviewed moves refuse a staged top-level inode
 also found elsewhere in the batch. Direct `p` and Trash can move multiple

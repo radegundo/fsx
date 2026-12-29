@@ -119,6 +119,18 @@ class Graphics(unittest.TestCase):
         self.picture()
         self.quit()
 
+    def test_theme_preview_hides_image(self):
+        self.start()
+        self.picture()
+        os.write(self.master, b'T')
+        self.assertRegex(self.read(rb'Themes', 2), self.delete)
+        os.write(self.master, b'paper')
+        self.assertNotIn(b'a=T', self.read())
+        os.write(self.master, b'\x1b[27u')
+        self.picture()
+        self.quit()
+        self.assertEqual(self.file.read_bytes(), png())
+
     def test_prompt_and_resize(self):
         self.start()
         self.picture()

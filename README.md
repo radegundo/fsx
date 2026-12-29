@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#themes">36 themes</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="docs/guide.md#keyboard">Keys</a> ·
   <a href="docs/guide.md#kitty-previews">Kitty previews</a> ·
@@ -28,6 +29,8 @@ cargo run --release --locked -- .
 Press **`j` / `k`** to move, **`l`** to enter a folder and **`h`** to go back.
 Press **`:`** to search commands, **`?`** for shortcuts and **`q`** to quit.
 
+**Try a theme:** press `T`, type `paper` and press Enter. Press `T` again and type `harbor` to get the original dark palette back.
+
 **Try Quick pick:** press `;`, type `rdm` to narrow the list to `README.md`,
 then Enter to focus it. `V` opens the reader. Esc takes you back to the file list.
 
@@ -39,6 +42,23 @@ cargo run --release --locked -- --select docs/assets/last-light.png
 
 PNG, JPEG, GIF and WebP previews appear automatically. Other terminals keep the
 text and hex preview. Use `FSX_IMAGES=off` to disable graphics.
+
+## Themes
+
+Press **`T`** to preview colors on your own files. Move with **↑ / ↓** or type a
+name. **Tab** cycles all, dark, light and high contrast. **Enter** saves your
+choice; **Esc** restores the previous look. The picker never changes your terminal settings.
+
+[![The theme picker previewing Aurora on the current folder alongside color swatches](docs/assets/themes.png)](docs/assets/themes.png)
+
+| Orchid · dark | Paper · light |
+| :--- | :--- |
+| [![Violet workspace with pink folder names](docs/assets/orchid.png)](docs/assets/orchid.png) | [![Paper with blue highlights and a white background](docs/assets/paper.png)](docs/assets/paper.png) |
+| **Ember · dark** | **Phosphor · high contrast** |
+| [![Warm copper file list in Ember](docs/assets/ember.png)](docs/assets/ember.png) | [![Bright green highlights with Phosphor](docs/assets/phosphor.png)](docs/assets/phosphor.png) |
+
+Run `fsx --list-themes` to see every name, or try `FSX_THEME=orchid fsx` for
+one session. [All 36 themes and how saving works](docs/guide.md#themes).
 
 ## Screenshots
 

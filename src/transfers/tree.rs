@@ -2,6 +2,7 @@
 //! before writing, then checks each node again while copying.
 use super::{Pulse, quoted};
 use crate::transfer::unchanged;
+use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use rustix::fs::{
     AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, mkdirat, open, openat, statat,
 };
@@ -10,6 +11,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read, Write},
+    os::fd::{AsRawFd, OwnedFd},
     os::unix::ffi::OsStrExt,
     path::{Component, PathBuf},
 };
@@ -68,6 +70,47 @@ pub(super) fn occupied(parent: &File, name: &OsStr) -> io::Result<bool> {
     }
 }
 
+// Two writes can share an inode, size and timestamps within one clock tick.
+// Keep a single nonblocking event queue for the lifetime of the review. Watch
+// each inode, not only its directory: writes through other hard links count.
+pub(super) struct ReviewWatch(OwnedFd);
+
+impl ReviewWatch {
+    pub fn new() -> io::Result<Self> {
+        inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
+            .map(Self)
+            .map_err(|e| io::Error::other(format!("cannot monitor sources: {e}")))
+    }
+
+    fn watch(&self, file: &File, stat: &Stat) -> io::Result<()> {
+        // Resolve only the pinned descriptor, never a reconstructed source path.
+        unchanged(stat, &fstat(file)?)?;
+        let flags = WatchFlags::MODIFY
+            | WatchFlags::ATTRIB
+            | WatchFlags::MOVE_SELF
+            | WatchFlags::DELETE_SELF
+            | WatchFlags::CREATE
+            | WatchFlags::DELETE
+            | WatchFlags::MOVE;
+        inotify::add_watch(
+            &self.0,
+            format!("/proc/self/fd/{}", file.as_raw_fd()),
+            flags,
+        )
+        .map_err(|e| io::Error::other(format!("cannot monitor source: {e}")))?;
+        unchanged(stat, &fstat(file)?)
+    }
+
+    pub fn check(&self) -> io::Result<()> {
+        // Any event, including overflow or a lost watch, invalidates the plan.
+        match rustix::io::read(&self.0, &mut [0u8; 4096][..]) {
+            Err(rustix::io::Errno::AGAIN) => Ok(()),
+            Err(e) => Err(e.into()),
+            Ok(_) => Err(io::Error::other("source changed; review again")),
+        }
+    }
+}
+
 pub(super) struct Node {
     pub name: OsString,
     pub bytes: u64,
@@ -96,7 +139,13 @@ impl Node {
         Ok(())
     }
 
-    pub fn scan(parent: &File, name: &OsStr, depth: usize, pulse: &mut Pulse) -> io::Result<Self> {
+    pub fn scan(
+        parent: &File,
+        name: &OsStr,
+        depth: usize,
+        pulse: &mut Pulse,
+        watch: &ReviewWatch,
+    ) -> io::Result<Self> {
         if depth > 64 || pulse.nodes >= 32768 {
             return Err(io::Error::other(
                 "transfer limit: depth 64 or 32768 entries",
@@ -108,16 +157,25 @@ impl Node {
         let mut children = Vec::new();
         let mut bytes = 0u64;
         match FileType::from_raw_mode(stat.st_mode) {
-            FileType::RegularFile => bytes = stat.st_size.try_into().map_err(io::Error::other)?,
+            FileType::RegularFile => {
+                let file = File::from(openat(
+                    parent,
+                    name,
+                    OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?);
+                watch.watch(&file, &stat)?;
+                bytes = stat.st_size.try_into().map_err(io::Error::other)?;
+            }
             FileType::Directory => {
                 let source = directory(parent, name)?;
-                unchanged(&stat, &fstat(&source)?)?;
+                watch.watch(&source, &stat)?;
                 for entry in Dir::read_from(&source)? {
                     let entry = entry?;
                     let raw = entry.file_name().to_bytes();
                     if !matches!(raw, b"." | b"..") {
                         let child = OsStr::from_bytes(raw);
-                        let node = Self::scan(&source, child, depth + 1, pulse)
+                        let node = Self::scan(&source, child, depth + 1, pulse, watch)
                             .map_err(|e| context(child, e))?;
                         bytes = bytes
                             .checked_add(node.bytes)

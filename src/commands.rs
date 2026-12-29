@@ -340,6 +340,7 @@ const ACTIONS: &[Action] = {
             "Review a local copy",
             Selection,
         ),
+        action(Char('T'), "T", "Themes", "Preview and save colors", Always),
         action(
             Char('J'),
             "J",
@@ -364,7 +365,7 @@ impl Action {
             Char('y' | 'x' | 'p' | 'P' | 'C' | 'J' | 'u' | '=') => "Transfer",
             Char(' ' | '*' | 'i' | 'v' | 'm') => "Select",
             Char('a' | 'A' | 'R' | 'D' | 'M' | 'U' | 'e' | 'o') => "Files",
-            Char('Z' | 's' | '.' | 'r' | 'V' | 'I' | 'z') => "View",
+            Char('T' | 'Z' | 's' | '.' | 'r' | 'V' | 'I' | 'z') => "View",
             Char('?' | ':' | 'q') => "General",
             Char('f' | 'F' | '/' | ';') => "Search",
             _ => "Navigate",
@@ -532,13 +533,13 @@ impl Commands {
             &mut state,
         );
         let info = match current {
-            None => Line::from(" No matches").yellow(),
+            None => Line::from(" No matches").fg(crate::theme::gold()),
             Some(_) if help_mode && selected == 0 && !self.searching => {
-                Line::from(" j/k  Down/up · / search").light_cyan()
+                Line::from(" j/k  Down/up · / search").fg(crate::theme::mint())
             }
             Some(a) => match a.disabled(app) {
-                Some(why) => Line::from(format!(" × {why}")).yellow(),
-                None => Line::from(format!(" {}", a.detail)).light_cyan(),
+                Some(why) => Line::from(format!(" × {why}")).fg(crate::theme::gold()),
+                None => Line::from(format!(" {}", a.detail)).fg(crate::theme::mint()),
             },
         };
         frame.render_widget(info, detail);
@@ -572,7 +573,7 @@ fn opens_input(key: KeyEvent) -> bool {
         && matches!(
             key.code,
             KeyCode::Char(
-                'a' | 'A' | 'R' | '/' | 'g' | 'm' | 'M' | ':' | '?' | ';' | '=' | 'f' | 'F'
+                'a' | 'A' | 'R' | '/' | 'g' | 'm' | 'M' | ':' | '?' | ';' | '=' | 'f' | 'F' | 'T'
             )
         )
 }
@@ -587,6 +588,7 @@ impl App {
             | Mode::Commands(_)
             | Mode::Help(_)
             | Mode::Pick(_)
+            | Mode::Themes(_)
             | Mode::Compare(_) => (),
             Mode::Browse if self.organize.editing() => {
                 self.cancel_organize();
@@ -614,6 +616,12 @@ impl App {
                     self.mode = Mode::Browse;
                 }
                 return None;
+            }
+            Mode::Themes(_) => {
+                let clear = key.kind == KeyEventKind::Press
+                    && key.code == Char('u')
+                    && key.modifiers == KeyModifiers::CONTROL;
+                return (clear || plain(key, true)).then_some(key);
             }
             Mode::Trash(_) | Mode::Places(_) | Mode::Pick(_) | Mode::Compare(_) => {
                 return Some(key);

@@ -10,6 +10,7 @@ use ratatui::{
 };
 
 mod commands;
+mod config;
 mod finder;
 mod fsx_func;
 mod graphics;
@@ -59,6 +60,10 @@ impl App {
                     if compact(size) && matches!(self.mode, Mode::Trash(_) | Mode::Places(_)) {
                         self.mode = Mode::Browse;
                     }
+                    theme::begin(match &self.mode {
+                        Mode::Themes(picker) => picker.selected().unwrap_or(self.theme),
+                        _ => self.theme,
+                    });
                     self.render(frame, &mut images);
                 })?
                 .area;
@@ -192,6 +197,26 @@ impl App {
     fn handle(&mut self, key: KeyEvent, area: Rect) -> io::Result<bool> {
         use KeyCode::*;
         match mem::replace(&mut self.mode, Mode::Browse) {
+            Mode::Themes(mut picker) => match key.code {
+                Esc => (),
+                Enter => {
+                    if let Some(selected) = picker.selected() {
+                        self.theme = selected;
+                        let name = theme::name(selected);
+                        self.message = if theme::save(selected).is_ok() {
+                            format!("Theme: {name} · saved")
+                        } else {
+                            format!("session only: {name} · check config")
+                        };
+                    } else {
+                        self.mode = Mode::Themes(picker);
+                    }
+                }
+                _ => {
+                    picker.key(key, area);
+                    self.mode = Mode::Themes(picker);
+                }
+            },
             Mode::Compare(mut comparison) => {
                 if !comparison.key(self, key, area)? {
                     self.mode = Mode::Compare(comparison);
@@ -249,6 +274,7 @@ impl App {
                         self.details = !self.details;
                     }
                 }
+                Char('T') => self.mode = Mode::Themes(theme::Picker::new(self.theme)),
                 Char(';') => self.mode = Mode::Pick(commands::picker::Picker::new(self)),
                 Char(':') => self.mode = Mode::Commands(0),
                 Char('?') => self.mode = Mode::Help(0),
@@ -285,6 +311,10 @@ impl App {
     }
 
     fn render(&mut self, frame: &mut Frame, images: &mut graphics::Graphics) {
+        frame.render_widget(
+            Block::default().bg(theme::canvas()).fg(theme::ink()),
+            frame.area(),
+        );
         if let Some(finder) = &self.finder {
             finder.render(frame, self.hidden);
             return;
@@ -305,7 +335,10 @@ impl App {
             view.draw(frame);
             return;
         }
-        frame.render_widget(Block::default().bg(theme::canvas()).fg(theme::ink()), area);
+        if let Mode::Themes(picker) = &self.mode {
+            picker.draw(self, frame);
+            return;
+        }
         if let Mode::Compare(comparison) = &self.mode {
             comparison.draw(self, frame);
             return;
@@ -333,7 +366,7 @@ impl App {
         if let Mode::Trash(items) = &self.mode {
             let rows = review_rows(items, area);
             let block = Block::bordered()
-                .red()
+                .fg(theme::danger())
                 .title(format!(" Trash {}? ", items.len()));
             let msg = if let Some(rows) = rows {
                 frame.render_widget(Paragraph::new(rows).block(block), body);
@@ -342,7 +375,10 @@ impl App {
                 frame.render_widget(block, body);
                 " Blocked: names do not fit"
             };
-            frame.render_widget(Paragraph::new(msg).black().on_light_red(), status);
+            frame.render_widget(
+                Paragraph::new(msg).fg(theme::inverse()).bg(theme::danger()),
+                status,
+            );
             return;
         }
         if let Mode::Prompt(Input::Rename, name) = &self.mode {
@@ -544,7 +580,7 @@ fn listing(
         } else if item.directory {
             row.fg(theme::sky()).bold()
         } else if item.link {
-            row.light_magenta()
+            row.fg(theme::plum())
         } else {
             row
         }

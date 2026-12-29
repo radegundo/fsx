@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Style, Stylize},
+    style::Stylize,
     widgets::{Block, List, ListState, Paragraph},
 };
 use std::{
@@ -461,7 +461,7 @@ impl App {
         };
         frame.render_widget(
             Paragraph::new(label(a, &self.dir, head.width))
-                .black()
+                .fg(crate::theme::inverse())
                 .bg(crate::theme::mint())
                 .bold(),
             head,
@@ -598,16 +598,24 @@ impl Places {
                 " Blocked: path does not fit"
             };
             frame.render_widget(
-                Paragraph::new(text.unwrap_or_default())
-                    .block(Block::bordered().yellow().title(" Remove bookmark? ")),
+                Paragraph::new(text.unwrap_or_default()).block(
+                    Block::bordered()
+                        .fg(crate::theme::gold())
+                        .title(" Remove bookmark? "),
+                ),
                 body,
             );
-            frame.render_widget(Paragraph::new(hint).black().on_yellow(), status);
+            frame.render_widget(
+                Paragraph::new(hint)
+                    .fg(crate::theme::inverse())
+                    .bg(crate::theme::gold()),
+                status,
+            );
             return;
         }
         let paths = &self.store.paths;
         let block = Block::bordered()
-            .cyan()
+            .fg(crate::theme::mint())
             .title(format!(" Places · {} ", paths.len()));
         if paths.is_empty() {
             let msg = self.error.as_deref().unwrap_or("No bookmarks · Esc then B");
@@ -618,7 +626,7 @@ impl Places {
             let list = List::new(rows)
                 .block(block)
                 .highlight_symbol("› ")
-                .highlight_style(Style::new().black().on_light_cyan());
+                .highlight_style(crate::theme::focus());
             frame.render_stateful_widget(
                 list,
                 body,
@@ -626,13 +634,13 @@ impl Places {
             );
         }
         frame.render_widget(
-            Paragraph::new(" ↑↓ choose · Esc cancel · s swap split panes").light_cyan(),
+            Paragraph::new(" ↑↓ choose · Esc cancel · s swap split panes").fg(crate::theme::mint()),
             status,
         );
         frame.render_widget(
             Paragraph::new(" Enter open · d remove · B in browse to bookmark")
-                .black()
-                .on_gray(),
+                .fg(crate::theme::ink())
+                .bg(crate::theme::band()),
             keys,
         );
     }

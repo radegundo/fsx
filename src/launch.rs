@@ -7,19 +7,26 @@ use std::{
     path::Path,
 };
 
-const USAGE: &str = "Usage: fsx [--] [DIRECTORY]\n       fsx --select PATH\n       fsx -h | --help | -V | --version";
+const USAGE: &str = "Usage: fsx [--] [DIRECTORY]\n       fsx --select PATH\n       fsx --list-themes | -h | --help | -V | --version";
 
 pub fn start() -> io::Result<Option<App>> {
     let args: Vec<_> = env::args_os().skip(1).take(3).collect();
     let directory = match args.as_slice() {
+        [flag] if flag == "--list-themes" => {
+            crate::theme::list(io::stdout().lock())?;
+            return Ok(None);
+        }
         [flag] if flag == "-h" || flag == "--help" => {
             writeln!(
                 io::stdout().lock(),
                 "FSX · terminal file manager\n\n{USAGE}\n\n\
                  Open DIRECTORY (default: current directory). Use -- before a name starting with '-'.\n\
                  --select PATH   Show an entry in its parent, without opening it.\n\
+                 --list-themes   List theme names and families.\n\
                  -h, --help      Show this help.\n\
                  -V, --version   Show the package version.\n\n\
+                 T themes: type to filter, arrows to preview, Enter saves, Esc cancels.\n\
+                 FSX_THEME=paper sets the starting theme for one run.\n\
                  Kitty: select an image for a preview. FSX_IMAGES=off disables images.\n\
                  In FSX: ? for shortcuts, : for commands, q to quit.\n\
                  t new tab, \\ split, Tab focus, b places, f/F find name/text.\n\

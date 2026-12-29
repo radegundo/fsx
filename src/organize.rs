@@ -316,15 +316,26 @@ impl App {
                 (title, hint)
             }
         };
-        frame.render_widget(Paragraph::new(title).bold().cyan(), row(0));
-        frame.render_widget(Paragraph::new(hint).black().on_cyan(), last);
+        frame.render_widget(
+            Paragraph::new(title).bold().fg(crate::theme::mint()),
+            row(0),
+        );
+        frame.render_widget(
+            Paragraph::new(hint)
+                .fg(crate::theme::inverse())
+                .bg(crate::theme::mint()),
+            last,
+        );
         true
     }
 }
 
 fn prompt(frame: &mut Frame, area: Rect, label: &str, text: &str, active: bool) {
     if text.len() > INPUT_LIMIT {
-        frame.render_widget(Paragraph::new("Too long: Backspace or Esc").red(), area);
+        frame.render_widget(
+            Paragraph::new("Too long: Backspace or Esc").fg(crate::theme::danger()),
+            area,
+        );
         return;
     }
     let prefix = if active { "> " } else { "  " };
@@ -337,7 +348,14 @@ fn prompt(frame: &mut Frame, area: Rect, label: &str, text: &str, active: bool) 
         value
     };
     let line = Paragraph::new(label + &shown);
-    frame.render_widget(if active { line.yellow() } else { line }, area);
+    frame.render_widget(
+        if active {
+            line.fg(crate::theme::gold())
+        } else {
+            line
+        },
+        area,
+    );
 }
 
 const INPUT_LIMIT: usize = 255;

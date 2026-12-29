@@ -277,11 +277,13 @@ pub enum Mode {
     Prompt(Input, String),
     Trash(Vec<Entry>),
     Places(crate::navigation::Places),
+    Themes(crate::theme::Picker),
     Pick(crate::commands::picker::Picker),
     Compare(crate::commands::compare::Comparison),
 }
 
 pub struct App {
+    pub theme: usize,
     pub details: bool,
     pub transfers: crate::transfers::Transfers,
     pub inspect: Option<crate::inspect::Inspect>,
@@ -308,6 +310,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            theme: crate::theme::initial(),
             details: false,
             transfers: Default::default(),
             inspect: None,

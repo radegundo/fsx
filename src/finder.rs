@@ -11,7 +11,7 @@ use query::Query;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Style, Stylize},
+    style::Stylize,
     text::{Line, Span},
 };
 use scan::{Counts, Hit, Job};
@@ -189,12 +189,12 @@ impl Finder {
             .saturating_sub(Line::from(prefix.as_str()).width() as u16);
         frame.render_widget(
             Line::from(vec![prefix.bold(), tail(&query, width).into()])
-                .black()
-                .on_cyan(),
+                .fg(crate::theme::inverse())
+                .bg(crate::theme::mint()),
             row(0),
         );
 
-        frame.render_widget(Line::from(self.status()).light_cyan(), row(1));
+        frame.render_widget(Line::from(self.status()).fg(crate::theme::mint()), row(1));
 
         let height = usize::from(area.height - 4);
         let start = (self.selected + 1).saturating_sub(height);
@@ -221,11 +221,15 @@ impl Finder {
             let mut line = Line::from(vec![
                 Span::raw(if active { "› " } else { "  " }),
                 Span::raw(prefix),
-                found.as_str().black().on_yellow().bold(),
+                found
+                    .as_str()
+                    .fg(crate::theme::inverse())
+                    .bg(crate::theme::gold())
+                    .bold(),
                 Span::raw(after.as_str()),
             ]);
             if active {
-                line = line.style(Style::new().bg(Color::DarkGray));
+                line = line.style(crate::theme::parked());
             }
             frame.render_widget(line, row(i as u16 + 2));
         }
@@ -245,13 +249,13 @@ impl Finder {
             }
         }
         let info = if let Some(error) = &self.failure {
-            Line::from(error.as_str()).light_red()
+            Line::from(error.as_str()).fg(crate::theme::danger())
         } else if !self.notice.is_empty() {
-            Line::from(self.notice.as_str()).light_red()
+            Line::from(self.notice.as_str()).fg(crate::theme::danger())
         } else if skips.is_empty() {
-            Line::from("Skip: none").dark_gray()
+            Line::from("Skip: none").fg(crate::theme::muted())
         } else {
-            Line::from(format!("Skip:{skips}")).yellow()
+            Line::from(format!("Skip:{skips}")).fg(crate::theme::gold())
         };
         frame.render_widget(info, row(area.height - 2));
         let hints = if area.width >= 55 {
@@ -259,7 +263,12 @@ impl Finder {
         } else {
             "↑↓ Tab case ↵ reveal Esc"
         };
-        frame.render_widget(Line::from(hints).black().on_gray(), row(area.height - 1));
+        frame.render_widget(
+            Line::from(hints)
+                .fg(crate::theme::ink())
+                .bg(crate::theme::band()),
+            row(area.height - 1),
+        );
     }
 }
 

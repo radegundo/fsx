@@ -1,15 +1,12 @@
 //! Explicit bookmarks only. NUL separates native Unix paths (including newlines).
-use rustix::fs::{
-    AtFlags, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, open, openat,
-    renameat_with, statat, unlinkat,
-};
+use crate::config::directory;
+use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags, flock, openat, statat};
 use std::{
-    env,
     ffi::OsStr,
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Read},
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 const MAGIC: &[u8] = b"FSX-PLACES-1\0";
@@ -39,58 +36,6 @@ fn invalid() -> io::Error {
 
 fn changed() -> io::Error {
     io::Error::other("bookmarks changed; reopen Places")
-}
-
-fn config() -> io::Result<PathBuf> {
-    let path = match env::var_os("XDG_CONFIG_HOME").filter(|p| !p.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(env::var_os("HOME").ok_or_else(|| io::Error::other("no HOME"))?)
-            .join(".config"),
-    };
-    if !path.is_absolute()
-        || path.file_name().is_none()
-        || path.as_os_str().len() > 4095
-        || path.components().any(|c| c == Component::ParentDir)
-    {
-        return Err(io::Error::other("unsafe bookmark configuration path"));
-    }
-    Ok(path)
-}
-
-// Walk from /: O_NOFOLLOW on the last component alone would still allow
-// redirection through an earlier symlink. Create only the config leaf and fsx.
-fn directory(create: bool) -> io::Result<File> {
-    let path = config()?;
-    let flags = OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-    let mut dir = File::from(open("/", OFlags::PATH | flags, Mode::empty())?);
-    let mut parts = path.components().skip(1).peekable();
-    while let Some(part) = parts.next() {
-        let name = part.as_os_str();
-        if create && parts.peek().is_none() {
-            ensure_dir(&dir, name)?;
-        }
-        dir = File::from(openat(&dir, name, OFlags::PATH | flags, Mode::empty())?);
-    }
-    let base = dir.metadata()?;
-    if base.mode() & 0o022 != 0 {
-        return Err(io::Error::other("shared configuration directory"));
-    }
-    if create {
-        ensure_dir(&dir, OsStr::new("fsx"))?;
-    }
-    let dir = File::from(openat(&dir, "fsx", OFlags::RDONLY | flags, Mode::empty())?);
-    let info = dir.metadata()?;
-    if info.uid() != base.uid() || info.mode() & 0o777 != 0o700 {
-        return Err(io::Error::other("need a private fsx directory (0700)"));
-    }
-    Ok(dir)
-}
-
-fn ensure_dir(parent: &File, name: &OsStr) -> io::Result<()> {
-    match mkdirat(parent, name, Mode::RWXU) {
-        Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn validate(paths: &[PathBuf]) -> io::Result<()> {
@@ -226,35 +171,8 @@ impl Store {
         if bytes.len() > LIMIT {
             return Err(invalid());
         }
-        let flags =
-            OFlags::WRONLY | OFlags::CLOEXEC | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
-        let mut file = File::from(openat(dir, NEW, flags, Mode::RUSR | Mode::WUSR)?);
-        let info = file.metadata()?;
-        let still_ours = || {
-            statat(dir, NEW, AtFlags::SYMLINK_NOFOLLOW)
-                .is_ok_and(|s| s.st_dev == info.dev() && s.st_ino == info.ino() && s.st_nlink == 1)
-        };
-        let result = (|| -> io::Result<()> {
-            if info.mode() & 0o777 != 0o600 || info.uid() != dir.metadata()?.uid() {
-                return Err(io::Error::other("cannot create private bookmarks"));
-            }
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            if Self::load(dir)? != *self || !still_ours() {
-                return Err(changed());
-            }
-            let flags = if self.version.is_none() {
-                RenameFlags::NOREPLACE
-            } else {
-                RenameFlags::empty()
-            };
-            renameat_with(dir, NEW, dir, NAME, flags)?;
-            Ok(())
-        })();
-        if result.is_err() && still_ours() {
-            let _ = unlinkat(dir, NEW, AtFlags::empty());
-        }
-        result?;
-        dir.sync_all()
+        crate::config::replace(dir, NAME, NEW, &bytes, self.version.is_none(), || {
+            Ok(Self::load(dir)? == *self)
+        })
     }
 }

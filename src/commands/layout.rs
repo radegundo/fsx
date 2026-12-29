@@ -25,15 +25,14 @@ pub(super) fn size(bytes: u64) -> String {
 }
 
 fn category(item: &Entry) -> (&'static str, ratatui::style::Color) {
-    use ratatui::style::Color::*;
     if item.directory {
-        return ("Folder", LightCyan);
+        return ("Folder", mint());
     }
     if item.link {
-        return ("Link", LightMagenta);
+        return ("Link", plum());
     }
     if !item.regular {
-        return ("Other", Gray);
+        return ("Other", muted());
     }
     let ext = item
         .path
@@ -43,18 +42,18 @@ fn category(item: &Entry) -> (&'static str, ratatui::style::Color) {
         .to_ascii_lowercase();
     match ext.as_str() {
         "png" | "jpeg" | "jpg" | "gif" | "webp" | "bmp" | "svg" | "tiff" | "avif" => {
-            ("Image", Indexed(183))
+            ("Image", plum())
         }
-        "wav" | "flac" | "mp3" | "ogg" | "m4a" | "opus" => ("Audio", Indexed(221)),
-        "mp4" | "mov" | "mkv" | "webm" | "avi" => ("Video", Indexed(211)),
-        "tar" | "zip" | "gz" | "xz" | "rar" | "7z" | "zst" => ("Archive", Indexed(215)),
+        "wav" | "flac" | "mp3" | "ogg" | "m4a" | "opus" => ("Audio", gold()),
+        "mp4" | "mov" | "mkv" | "webm" | "avi" => ("Video", plum()),
+        "tar" | "zip" | "gz" | "xz" | "rar" | "7z" | "zst" => ("Archive", gold()),
         "rs" | "py" | "c" | "js" | "cpp" | "sh" | "ts" | "go" | "html" | "css" | "java" => {
-            ("Code", Indexed(114))
+            ("Code", mint())
         }
-        "csv" | "yaml" | "json" | "toml" | "xml" | "xlsx" | "tsv" => ("Data", Indexed(80)),
-        "md" | "txt" | "rst" | "log" => ("Text", Indexed(117)),
-        "doc" | "docx" | "pdf" | "odt" | "epub" => ("Document", Indexed(209)),
-        _ => ("File", Gray),
+        "csv" | "yaml" | "json" | "toml" | "xml" | "xlsx" | "tsv" => ("Data", mint()),
+        "md" | "txt" | "rst" | "log" => ("Text", sky()),
+        "doc" | "docx" | "pdf" | "odt" | "epub" => ("Document", gold()),
+        _ => ("File", muted()),
     }
 }
 
@@ -97,7 +96,7 @@ pub fn detail_header(width: u16) -> Line<'static> {
     let meta = details(None, width);
     let pad = usize::from(width).saturating_sub(cells(&meta) + 5);
     Line::from(format!("    {:pad$}{meta}", "Name"))
-        .light_cyan()
+        .fg(mint())
         .bold()
 }
 pub fn detail_row(item: &Entry, marked: bool, width: u16) -> ListItem<'static> {
@@ -264,7 +263,7 @@ pub fn footer(app: &App, frame: &mut Frame, status: Rect, keys: Rect) {
     } else if app.details {
         ": commands  ? help  Z panes  ; pick  s sort  . hidden  Space mark  V view  q quit"
     } else {
-        ": commands  ? help  ; pick  / filter  f find  Z details  \\ split  Space mark  V view  g jump  q quit"
+        ": commands  ? help  ; pick  / filter  f find  Z details  T themes  \\ split  Space mark  V view  g jump  q quit"
     };
     key_hints(frame, keys, legend);
 }

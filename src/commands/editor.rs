@@ -130,10 +130,10 @@ impl Editor {
         let line = Line::from(vec![
             title.bold(),
             left.into(),
-            "▏".yellow().bold(),
+            "▏".fg(crate::theme::gold()).bold(),
             right.into(),
         ]);
-        frame.render_widget(line.light_cyan(), area);
+        frame.render_widget(line.fg(crate::theme::mint()), area);
     }
 
     pub fn render(&self, input: Input, text: &str, frame: &mut Frame, status: Rect, keys: Rect) {
@@ -156,7 +156,12 @@ impl Editor {
         } else {
             " ←→ Home End  Del Backspace  Enter apply  Esc cancel"
         };
-        frame.render_widget(Line::from(hints).black().on_gray(), keys);
+        frame.render_widget(
+            Line::from(hints)
+                .fg(crate::theme::ink())
+                .bg(crate::theme::band()),
+            keys,
+        );
     }
 }
 

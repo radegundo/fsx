@@ -302,6 +302,38 @@ class Transfers(unittest.TestCase):
         self.assertEqual(child.read_bytes(), b"now")
         self.assertFalse((self.cwd / "z-copy").exists())
 
+    def test_change_during_conflict_review_invalidates_batch(self):
+        # Skipping the edited row must not revive an outdated review.
+        b = self.cwd / "b"
+        b.write_bytes(b"old")
+        (self.z / "b").write_bytes(b"keep")
+        self.start()
+        self.send(b"  xlP", "CONFLICT")
+        b.write_bytes(b"new")
+        self.send(b"s", "y run")
+        self.send(b"y", "source changed")
+        self.finish()
+        self.assertEqual(self.a.read_bytes(), b"original")
+        self.assertEqual(b.read_bytes(), b"new")
+        self.assertEqual(list(self.z.iterdir()), [self.z / "b"])
+        self.assertEqual((self.z / "b").read_bytes(), b"keep")
+
+    def test_rapid_nested_alias_write(self):
+        child = self.z / "child"
+        child.write_bytes(b"was")
+        alias = self.home / "alias"
+        os.link(child, alias)
+        self.start()
+        self.send(b"j", "child")
+        child.write_bytes(b"was")
+        self.send(b"C", "y run")
+        alias.write_bytes(b"now")
+        self.send(b"y", "source changed")
+        self.finish()
+        self.assertTrue(alias.samefile(child))
+        self.assertEqual(child.read_bytes(), b"now")
+        self.assertFalse((self.cwd / "z-copy").exists())
+
     def test_stale_source_parent(self):
         self.start()
         self.send(b"yjlP", "y run")

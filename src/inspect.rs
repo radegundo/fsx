@@ -308,8 +308,8 @@ impl Inspect {
         let title = self.reader.as_ref().map_or(self.title, Reader::title);
         frame.render_widget(
             Line::from(format!(" {title}  {name}"))
-                .black()
-                .on_cyan()
+                .fg(crate::theme::inverse())
+                .bg(crate::theme::mint())
                 .bold(),
             header,
         );
@@ -344,8 +344,13 @@ impl Inspect {
             };
             legend = "Esc cancel";
         }
-        frame.render_widget(Line::from(text).light_cyan(), status);
-        frame.render_widget(Line::from(legend).black().on_gray(), keys);
+        frame.render_widget(Line::from(text).fg(crate::theme::mint()), status);
+        frame.render_widget(
+            Line::from(legend)
+                .fg(crate::theme::ink())
+                .bg(crate::theme::band()),
+            keys,
+        );
     }
 }
 

@@ -140,6 +140,23 @@ class ResizeInput(unittest.TestCase):
     def test_palette_resize_before_input(self):
         self.resized_modal(b':paste', 'Search: paste', b'\r')
 
+    def test_theme_resize_before_input(self):
+        self.resized_modal(b':themes\r', 'Preview: harbor', b'paper\rmp')
+        self.assertFalse((self.home / 'CONFIG' / 'fsx' / 'theme').exists())
+
+    def test_stale_theme_opener(self):
+        self.stage()
+        self.resize(27, 5)
+        self.wait_for('resize or q')
+        self.send(b'T')
+        for _ in range(10):
+            self.pump()
+        self.resize(96, 12)
+        self.wait_for('Copy 1')
+        self.send(b'paper\rmp')
+        self.intact()
+        self.assertFalse((self.home / 'CONFIG' / 'fsx' / 'theme').exists())
+
     def test_lost_opener(self):
         self.stage()
         self.resize(98, 14)

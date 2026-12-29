@@ -129,8 +129,8 @@ impl Picker {
                 app.items.len(),
                 self.toggles.len()
             ))
-            .fg(crate::theme::mint())
-            .bg(crate::theme::band())
+            .fg(theme::mint())
+            .bg(theme::band())
             .bold(),
             title,
         );
@@ -203,7 +203,7 @@ impl Picker {
             &mut state,
         );
         let text = current.map_or("No matches", |&i| &app.items[i].label);
-        frame.render_widget(Line::from(format!(" {text}")).light_cyan(), detail);
+        frame.render_widget(Line::from(format!(" {text}")).fg(theme::mint()), detail);
         super::layout::key_hints(
             frame,
             keys,

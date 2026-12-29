@@ -322,7 +322,7 @@ impl Reader {
             .map(|(i, (_, text))| {
                 let line = Line::from(text.chars().skip(self.pan).collect::<String>());
                 if i == 0 && self.hit {
-                    line.black().on_yellow()
+                    line.fg(crate::theme::inverse()).bg(crate::theme::gold())
                 } else {
                     line
                 }
