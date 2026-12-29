@@ -46,6 +46,10 @@ These tools are optional; missing programs produce a status message.
 | `h`, ←, Backspace | Parent; refocus the folder just left when visible |
 | `g` | Jump to an absolute or relative directory; no shell expansion |
 | `/` | Filter displayed names by case-insensitive substring; submit blank to clear |
+| `;` | Quick pick: type part of a name, Tab to toggle marks, Enter to apply and focus, Esc to cancel |
+| `Z` | Switch between the normal panes and the full-width Details view outside a visible split |
+| `1`–`9` | Jump directly to an open tab by its number |
+| `=` | Compare two folders in a split without copying anything |
 | `s` | Cycle name, largest first, newest first; retain the focused path |
 | `.` | Toggle dotfiles |
 | `r`, F5 | Refresh after outside changes |
@@ -71,6 +75,14 @@ File and folder names must be single components, not paths, blank names,
 controls, `.` or `..`. Native names are retained for operations; invalid bytes
 are shown as escapes. Bracketed terminal pastes are ignored, not run as keys.
 Below 28 columns or 6 rows, resize before interacting with files.
+
+If a resize interrupts typing, a menu, Quick pick or comparison, look for
+**Input cancelled**. FSX discards the pending edit and ignores file
+commands, including Paste, until you press **Esc**
+with the file list visible again. Reopen the prompt and retype the value.
+A staged Copy or Cut is still available; press `u` in Browse to clear it
+along with any marks. If the editor stays open instead, check the text
+before you submit it.
 
 ## Kitty previews
 
@@ -102,6 +114,37 @@ not a file path or a shell command. It deletes its own placement before menus,
 file actions and exit. The listing is a snapshot: `r` refreshes changed files.
 
 ## Workflows
+
+**Collect names without losing your place.** Press `;` in a folder and type a few
+letters in order. Exact matches come first, then prefixes, substrings and scattered
+letters. The search ignores case and stays inside the visible list, including any
+`/` filter. Use arrows or page keys to move. Tab toggles a pending mark and advances.
+Change the query to find another file. At 80 columns and 9 rows or more, the selection
+tray shows your pending set and a total for regular files (per name, not disk usage).
+Enter with a match applies the changes and focuses that entry without opening it.
+Esc discards the changes. If a target has changed, refresh before trying again.
+
+**Make room for long names.** `Z` switches to Details. Wider terminals show the
+kind, octal permissions and last modification time in UTC alongside size. Kind is
+a display hint based on the name and file type, not a content check. `s` keeps its
+usual sort cycle. A visible split takes priority; close it with `\` to use Details.
+Tabs keep their own paths; the Details preference lasts for this run. Use `1`–`9`
+to switch directly or `[` and `]` to reach any tab, including 10–12.
+
+**Compare, then copy only missing files.** Open a split with `\`, visit a destination
+on the other side and focus the source. Press `=`. **Here** is the focused side,
+not necessarily the left. Both lists use its current filter and hidden-file setting.
+Comparison uses exact native names, not the displayed labels. It checks the current
+level only (up to 20,000 directory entries per side before filtering). It does not
+read file contents, descend into folders or resolve symlinks. **Same size is not
+proof of equal content.** `d` hides same-size pairs and shared non-regular entries;
+press it again to see all names. Enter locates a row present here; Esc or `q` returns.
+
+Inside comparison, `m` rechecks both lists and **replaces** the source marks with
+regular files found only here. If none qualify, existing marks stay unchanged.
+Neither comparing nor marking writes files. After a successful selection, inspect
+the marks, press `y`, Tab to the destination and `P` to review. This is a snapshot,
+not a sync job. Lowercase `p` pastes directly. Use `u` to clear marks and clipboard.
 
 **Find a command.** Press `:` and type a shortcut or words from a description.
 Exact shortcuts are case-sensitive; other matches ignore case. Move with arrows

@@ -124,6 +124,9 @@ impl Session {
         self.leave()?;
         let result = Command::new(program).arg(&item.path).status();
         *terminal = self.enter()?;
+        // Never rely on a terminal clearing the previous alternate buffer.
+        // A fresh Ratatui diff skips blanks, including spaces in errors.
+        terminal.clear()?;
         app.message = match result {
             Ok(status) if status.success() => "Returned to FSX".into(),
             Ok(status) => format!("Program failed: {status}"),

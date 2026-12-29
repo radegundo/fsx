@@ -9,9 +9,12 @@ use ratatui::{
     text::{Line, Span},
     widgets::{List, ListItem, ListState},
 };
+pub mod compare;
 mod editor;
 mod layout;
-pub use layout::{footer, row};
+pub use layout::{header, preview};
+pub mod picker;
+pub use layout::{detail_header, detail_row, footer, row};
 
 #[derive(Clone, Copy)]
 enum Needs {
@@ -144,7 +147,13 @@ const ACTIONS: &[Action] = {
         action(Char('t'), "t", "New tab", "Copy view without marks", Always),
         action(Char('w'), "w", "Close tab", "Close both sides", Always),
         action(Char('['), "[", "Previous tab", "Cycle tabs left", Always),
-        action(Char(']'), "]", "Next tab", "Cycle tabs right", Always),
+        action(
+            Char(']'),
+            "]",
+            "Next tab",
+            "Cycle right · 1–9 jump to tab",
+            Always,
+        ),
         action(
             Char('\\'),
             "\\",
@@ -247,6 +256,27 @@ const ACTIONS: &[Action] = {
             Selection,
         ),
         action(
+            Char(';'),
+            ";",
+            "Quick pick",
+            "Fuzzy jump in current list",
+            Always,
+        ),
+        action(
+            Char('='),
+            "=",
+            "Compare folders",
+            "Split · compare names and sizes",
+            Always,
+        ),
+        action(
+            Char('Z'),
+            "Z",
+            "Details view",
+            "Toggle wide file columns",
+            Always,
+        ),
+        action(
             Char('f'),
             "f",
             "Find name",
@@ -328,6 +358,19 @@ const ACTIONS: &[Action] = {
 };
 
 impl Action {
+    fn section(&self) -> &'static str {
+        use KeyCode::*;
+        match self.code {
+            Char('y' | 'x' | 'p' | 'P' | 'C' | 'J' | 'u' | '=') => "Transfer",
+            Char(' ' | '*' | 'i' | 'v' | 'm') => "Select",
+            Char('a' | 'A' | 'R' | 'D' | 'M' | 'U' | 'e' | 'o') => "Files",
+            Char('Z' | 's' | '.' | 'r' | 'V' | 'I' | 'z') => "View",
+            Char('?' | ':' | 'q') => "General",
+            Char('f' | 'F' | '/' | ';') => "Search",
+            _ => "Navigate",
+        }
+    }
+
     fn disabled(&self, app: &App) -> Option<&'static str> {
         use Needs::*;
         match (self.needs, app.current()) {
@@ -434,17 +477,45 @@ impl Commands {
             context.push_str(&format!(" · {current_name}"));
         }
         let context = clip(&context, usize::from(title.width), false);
-        frame.render_widget(Line::from(context).black().on_cyan().bold(), title);
+        use crate::theme;
+        frame.render_widget(
+            Line::from(context)
+                .fg(theme::mint())
+                .bg(theme::band())
+                .bold(),
+            title,
+        );
         let rows = results.iter().map(|a| {
             let disabled = a.disabled(app).is_some();
             let marker = if disabled { "×" } else { " " };
-            let text = if body.width >= 68 {
-                format!("{marker} {:14} {:20} {}", a.keys, a.name, a.detail)
+            if body.width < 68 {
+                let row = ListItem::new(format!("{marker} {}  {}", a.keys, a.name));
+                return if disabled {
+                    row.fg(theme::muted())
+                } else {
+                    row
+                };
+            }
+            let mut line = Line::default();
+            if body.width >= 92 {
+                line.push_span(
+                    Span::raw(format!(" {marker} {:10} ", a.section())).fg(theme::sky()),
+                );
             } else {
-                format!("{marker} {}  {}", a.keys, a.name)
-            };
-            let row = ListItem::new(text);
-            if disabled { row.dark_gray() } else { row }
+                line.push_span(Span::raw(format!("{marker} ")));
+            }
+            line.push_span(
+                Span::raw(format!("{:14} ", a.keys))
+                    .fg(theme::gold())
+                    .bold(),
+            );
+            line.push_span(Span::raw(format!("{:20} ", a.name)).fg(if disabled {
+                theme::muted()
+            } else {
+                theme::ink()
+            }));
+            line.push_span(Span::raw(a.detail).fg(theme::muted()));
+            ListItem::new(line)
         });
         let height = usize::from(body.height);
         let offset = selected
@@ -456,7 +527,7 @@ impl Commands {
         frame.render_stateful_widget(
             List::new(rows)
                 .highlight_symbol("›")
-                .highlight_style(Style::new().black().on_light_cyan().bold()),
+                .highlight_style(theme::focus()),
             body,
             &mut state,
         );
@@ -483,7 +554,7 @@ impl Commands {
         } else {
             " ↑↓ move  Enter run Esc back"
         };
-        frame.render_widget(Line::from(help).black().on_gray(), hints);
+        frame.render_widget(Line::from(help).fg(theme::ink()).bg(theme::band()), hints);
     }
 }
 
@@ -493,10 +564,41 @@ fn plain(key: KeyEvent, typing: bool) -> bool {
     key.kind == KeyEventKind::Press
         && (key.modifiers.is_empty()
             || (key.modifiers == KeyModifiers::SHIFT
-                && matches!(key.code, KeyCode::Char(c) if typing || c.is_uppercase() || matches!(c, ':' | '?' | '*' | '+'))))
+                && matches!(key.code, KeyCode::Char(c) if typing || c.is_uppercase() || matches!(c, ':' | '?' | '*' | '+' | ';' | '='))))
+}
+
+fn opens_input(key: KeyEvent) -> bool {
+    plain(key, false)
+        && matches!(
+            key.code,
+            KeyCode::Char(
+                'a' | 'A' | 'R' | '/' | 'g' | 'm' | 'M' | ':' | '?' | ';' | '=' | 'f' | 'F'
+            )
+        )
 }
 
 impl App {
+    // Discard the interrupted edit, not its ownership of the input stream.
+    // A stale opening shortcut can arrive before command_key sees it.
+    pub fn interrupt_input(&mut self, key: Option<KeyEvent>) -> bool {
+        match self.mode {
+            Mode::Interrupted => return true,
+            Mode::Prompt(..)
+            | Mode::Commands(_)
+            | Mode::Help(_)
+            | Mode::Pick(_)
+            | Mode::Compare(_) => (),
+            Mode::Browse if self.organize.editing() => {
+                self.cancel_organize();
+            }
+            Mode::Browse if !self.organize.active() && key.is_some_and(opens_input) => {}
+            _ => return false,
+        }
+        self.commands = Commands::default();
+        self.mode = Mode::Interrupted;
+        true
+    }
+
     /// After visibility checks, consume modal input or return one canonical
     /// Browse key. Only the existing handlers perform actions.
     pub fn command_key(&mut self, mut key: KeyEvent, area: Rect) -> Option<KeyEvent> {
@@ -507,7 +609,15 @@ impl App {
             Mode::Help(_) | Mode::Commands(_) | Mode::Prompt(..)
         );
         match &mut self.mode {
-            Mode::Trash(_) | Mode::Places(_) => return Some(key), // even a repeat must cancel
+            Mode::Interrupted => {
+                if key.code == Esc && plain(key, false) {
+                    self.mode = Mode::Browse;
+                }
+                return None;
+            }
+            Mode::Trash(_) | Mode::Places(_) | Mode::Pick(_) | Mode::Compare(_) => {
+                return Some(key);
+            } // even a repeat must cancel
             Mode::Browse
                 if key.kind == KeyEventKind::Press
                     && key.modifiers == KeyModifiers::CONTROL
@@ -548,7 +658,14 @@ impl App {
         }
         self.commands = Commands::default();
         if matches!(key.code, PageUp | PageDown) {
-            let page = usize::from(area.height - if self.split_visible(area) { 6 } else { 5 });
+            let page = usize::from(
+                area.height
+                    - if self.split_visible(area) || (self.details && area.height >= 8) {
+                        6
+                    } else {
+                        5
+                    },
+            );
             let row = self.cursor.selected()?;
             self.select(if key.code == PageUp {
                 row.saturating_sub(page)

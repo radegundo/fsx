@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>A keyboard-driven file manager for Linux.</strong><br>
-  Browse three panes, preview images in Kitty and review changes before they land.
+  Pick files as you type, compare folders side by side and preview images in Kitty.
 </p>
 
 <p align="center">
@@ -28,6 +28,9 @@ cargo run --release --locked -- .
 Press **`j` / `k`** to move, **`l`** to enter a folder and **`h`** to go back.
 Press **`:`** to search commands, **`?`** for shortcuts and **`q`** to quit.
 
+**Try Quick pick:** press `;`, type `rdm` to narrow the list to `README.md`,
+then Enter to focus it. `V` opens the reader. Esc takes you back to the file list.
+
 Want to try the image preview? Run this directly in Kitty:
 
 ```sh
@@ -39,17 +42,27 @@ text and hex preview. Use `FSX_IMAGES=off` to disable graphics.
 
 ## Screenshots
 
-| Split view | Command palette |
+Every screenshot shows the running application in Kitty. Click a view to enlarge it.
+
+| Quick pick | Folder comparison |
 | :--- | :--- |
-| [![FSX in Kitty with two prints staged for copying and the destination pane in focus](docs/assets/split.png)](docs/assets/split.png) | [![FSX command palette listing actions, shortcuts and descriptions in Kitty](docs/assets/commands.png)](docs/assets/commands.png) |
+| [![PNG matches and a selection tray with three files](docs/assets/picker.png)](docs/assets/picker.png) | [![Comparing a print collection with its export folder by name, type and size](docs/assets/compare.png)](docs/assets/compare.png) |
+| `;` narrows the list. Tab toggles marks before you commit them. | `=` compares a split. Press `d` to hide matching names of the same kind and size. |
+| **Details** | **Text preview** |
+| [![Wide list with file types, modes, modification times and sizes](docs/assets/details.png)](docs/assets/details.png) | [![A Markdown file with numbered preview lines](docs/assets/text.png)](docs/assets/text.png) |
+| `Z` trades the side panes for more room to read names. | `V` opens the full reader for a regular file. |
+| **Split view** | **Command palette** |
+| [![FSX in Kitty with ten files staged for copying and the destination pane in focus](docs/assets/split.png)](docs/assets/split.png) | [![FSX command palette listing actions, shortcuts and descriptions in Kitty](docs/assets/commands.png)](docs/assets/commands.png) |
 | Press `\` to split, then Tab to switch sides. | Press `:` and type to find a command. |
 
 ## A few moves worth learning
 
 | To… | Try this |
 | :--- | :--- |
+| Collect files from several searches | `;` opens Quick pick. Type, Tab to mark, edit your query and Tab again. Enter applies the marks; Esc cancels. |
 | Find a file | `f` searches names, `F` searches contents. Enter reveals a match. |
-| Work in two folders | `\` splits the view. Tab switches sides. `t` opens a new tab. |
+| Work in two folders | `\` splits the view. Tab switches sides. `t` opens a new tab. `1`–`9` jump to a tab. |
+| Copy missing files | Focus the source in a split. `=` compares, `m` replaces marks with missing regular files if any. Check the marks, then `y`, Tab, `P` to review. |
 | Inspect a file | `V` opens the viewer, `x` toggles hex. `I` shows metadata. |
 | Review a copy | Mark files with Space, press `y`, visit the destination and press `P` to review conflicts. |
 | Rename a series | `m` marks a glob. `M` previews the rename. `U` reviews undo of the last batch in this folder and session. |

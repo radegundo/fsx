@@ -17,6 +17,12 @@ impl State {
     pub fn active(&self) -> bool {
         self.dialog.is_some()
     }
+    pub fn editing(&self) -> bool {
+        matches!(
+            self.dialog,
+            Some((_, Dialog::Glob(_) | Dialog::Edit { .. }))
+        )
+    }
     pub fn has_undo(&self) -> bool {
         self.undo.is_some()
     }
@@ -259,7 +265,11 @@ impl App {
         };
         // A redraw can observe a size change before the resize event.
         if *size != area {
-            self.cancel_organize();
+            if self.organize.editing() {
+                self.interrupt_input(None);
+            } else {
+                self.cancel_organize();
+            }
             return false;
         }
         let row = |y| Rect::new(area.x, area.y + y, area.width, 1);

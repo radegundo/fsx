@@ -296,7 +296,13 @@ class Commands(unittest.TestCase):
 
     def test_compact_resize_closes_palette(self):
         self.assertIn('resize', self.screen(b':trash\ry', rows=5, cols=27))
-        self.screen(b':trash', resize(5, 27), b'\r', resize(10, 60), b'aok\r')
+        # The old command must be gone and queued text must not act in Browse.
+        sequence = (b':trash', resize(5, 27), b'\r', resize(10, 60))
+        view = self.screen(*sequence, b'aok\r')
+        self.assertIn('Input cancelled', view)
+        self.assertFalse((self.folder / 'ok').exists())
+        self.intact()
+        self.screen(*sequence, ESC, b'aok\r')
         self.assertTrue((self.folder / 'ok').is_file())
         self.intact()
 

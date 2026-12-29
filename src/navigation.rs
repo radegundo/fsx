@@ -324,6 +324,17 @@ impl App {
             let next = match key {
                 'w' => i.min(count - 2),
                 '[' => (i + count - 1) % count,
+                '1'..='9' => {
+                    let n = (key as u8 - b'1') as usize;
+                    if n >= count {
+                        self.message = format!("No tab {key} · t new");
+                        return Ok(());
+                    }
+                    if n == i {
+                        return Ok(());
+                    }
+                    n
+                }
                 _ => (i + 1) % count,
             };
             if key != 'w' {
@@ -346,7 +357,7 @@ impl App {
             return Ok(false);
         }
         match key.code {
-            Char(c @ ('t' | 'w' | '[' | ']')) => self.tab_key(c)?,
+            Char(c @ ('t' | 'w' | '[' | ']' | '1'..='9')) => self.tab_key(c)?,
             Char('\\') => {
                 if self.navigation.pair.other.is_none() {
                     self.check_dir()?;
@@ -380,6 +391,19 @@ impl App {
         Ok(true)
     }
 
+    pub fn tab_names(&self) -> (usize, Vec<String>) {
+        let nav = &self.navigation;
+        let mut names: Vec<_> = nav
+            .parked
+            .iter()
+            .map(|tab| crate::fsx_func::display_name(&tab.focused.at.dir))
+            .collect();
+        if !names.is_empty() {
+            names.insert(nav.index, crate::fsx_func::display_name(&self.dir));
+        }
+        (nav.index, names)
+    }
+
     pub fn navigation_title(&self, area: Rect) -> String {
         let width = area.width.saturating_sub(6);
         let nav = &self.navigation;
@@ -395,6 +419,17 @@ impl App {
         }
         let remain = width.saturating_sub(badge.len() as u16);
         badge + &tail(&escaped(self.dir.as_os_str()), remain)
+    }
+
+    pub(crate) fn compare_peer(&self) -> io::Result<&Path> {
+        let pair = &self.navigation.pair;
+        let other = pair
+            .other
+            .as_ref()
+            .filter(|_| pair.split)
+            .ok_or_else(|| io::Error::other("Open a split with \\ first"))?;
+        other.at.check()?;
+        Ok(&other.at.dir)
     }
 
     pub fn split_visible(&self, area: Rect) -> bool {
@@ -427,12 +462,12 @@ impl App {
         frame.render_widget(
             Paragraph::new(label(a, &self.dir, head.width))
                 .black()
-                .on_cyan()
+                .bg(crate::theme::mint())
                 .bold(),
             head,
         );
         frame.render_widget(
-            Paragraph::new(label(b, &other.at.dir, peer_head.width)).on_dark_gray(),
+            Paragraph::new(label(b, &other.at.dir, peer_head.width)).style(crate::theme::parked()),
             peer_head,
         );
         let title = if nav.peer.unavailable {
@@ -457,7 +492,7 @@ impl App {
             &nav.peer.items,
             &mut nav.peer.cursor,
             Some(&nav.peer.marked),
-            false,
+            crate::Pane::Side,
         );
         Some([Rect::default(), main, Rect::default()])
     }

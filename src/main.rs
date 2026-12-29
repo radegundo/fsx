@@ -4,7 +4,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Color, Style, Stylize},
+    style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Block, BorderType, List, ListState, Paragraph},
 };
@@ -18,6 +18,7 @@ mod launch;
 mod navigation;
 mod organize;
 mod session;
+mod theme;
 mod transfer;
 mod transfers;
 use fsx_func::{App, Entry, Input, Mode};
@@ -40,6 +41,7 @@ fn compact(area: Rect) -> bool {
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal, session: &Session) -> io::Result<()> {
         let mut images = graphics::Graphics::new();
+        let mut last_area = None;
         loop {
             if let Some(view) = &mut self.inspect {
                 view.prepare(terminal.size()?);
@@ -47,11 +49,20 @@ impl App {
             let scanning =
                 self.finder_tick() || self.inspect.as_ref().is_some_and(inspect::Inspect::busy);
             images.begin_frame();
-            let area = terminal.draw(|frame| self.render(frame, &mut images))?.area;
+            let area = terminal
+                .draw(|frame| {
+                    // A draw can see the new dimensions before SIGWINCH or a key.
+                    let size = frame.area();
+                    if last_area.replace(size).is_some_and(|old| old != size) {
+                        self.interrupt_input(None);
+                    }
+                    if compact(size) && matches!(self.mode, Mode::Trash(_) | Mode::Places(_)) {
+                        self.mode = Mode::Browse;
+                    }
+                    self.render(frame, &mut images);
+                })?
+                .area;
             images.paint()?;
-            if compact(area) {
-                self.mode = Mode::Browse;
-            }
             if (scanning || images.loading()) && session.busy_timeout()? {
                 continue;
             }
@@ -68,6 +79,13 @@ impl App {
             }
             let key = match event {
                 Event::Key(key) => key,
+                Event::Resize(..) if self.interrupt_input(None) => continue,
+                Event::Paste(_)
+                    if self.organize.editing() && terminal.size()? != area.as_size() =>
+                {
+                    self.interrupt_input(None);
+                    continue;
+                }
                 Event::Resize(..) | Event::Paste(_) if self.cancel_organize() => continue,
                 Event::Resize(..) | Event::Paste(_) if matches!(self.mode, Mode::Places(_)) => {
                     self.mode = Mode::Browse;
@@ -107,12 +125,15 @@ impl App {
                 {
                     return Ok(());
                 }
+                self.interrupt_input(Some(key));
                 continue;
             }
             // SIGWINCH can arrive after a key has already been queued.
             if terminal.size()? != area.as_size() {
-                self.cancel_organize();
-                self.mode = Mode::Browse;
+                if !self.interrupt_input(Some(key)) {
+                    self.cancel_organize();
+                    self.mode = Mode::Browse;
+                }
                 continue;
             }
             if let Mode::Trash(items) = &self.mode {
@@ -171,8 +192,18 @@ impl App {
     fn handle(&mut self, key: KeyEvent, area: Rect) -> io::Result<bool> {
         use KeyCode::*;
         match mem::replace(&mut self.mode, Mode::Browse) {
+            Mode::Compare(mut comparison) => {
+                if !comparison.key(self, key, area)? {
+                    self.mode = Mode::Compare(comparison);
+                }
+            }
+            Mode::Pick(mut pick) => {
+                if !pick.key(self, key, area)? {
+                    self.mode = Mode::Pick(pick);
+                }
+            }
             Mode::Places(places) => self.places_key(places, key, area)?,
-            Mode::Commands(_) | Mode::Help(_) => (), // consumed by command_key
+            Mode::Commands(_) | Mode::Help(_) | Mode::Interrupted => (), // consumed by command_key
             Mode::Prompt(input, mut name) => match key.code {
                 Esc => (),
                 Enter
@@ -210,6 +241,15 @@ impl App {
                 {
                     self.finder = Some(finder::Finder::new(key.code == Char('F')));
                 }
+                Char('=') => self.mode = Mode::Compare(commands::compare::Comparison::open(self)?),
+                Char('Z') => {
+                    if self.split_visible(area) {
+                        self.message = "Close split with \\ for Details".into();
+                    } else {
+                        self.details = !self.details;
+                    }
+                }
+                Char(';') => self.mode = Mode::Pick(commands::picker::Picker::new(self)),
                 Char(':') => self.mode = Mode::Commands(0),
                 Char('?') => self.mode = Mode::Help(0),
                 Char('/') => self.mode = Mode::Prompt(Input::Filter, String::new()),
@@ -265,6 +305,15 @@ impl App {
             view.draw(frame);
             return;
         }
+        frame.render_widget(Block::default().bg(theme::canvas()).fg(theme::ink()), area);
+        if let Mode::Compare(comparison) = &self.mode {
+            comparison.draw(self, frame);
+            return;
+        }
+        if let Mode::Pick(pick) = &self.mode {
+            pick.draw(self, frame);
+            return;
+        }
         if let Mode::Commands(index) | Mode::Help(index) = self.mode {
             self.commands.draw(self, frame, usize::from(index));
             return;
@@ -276,14 +325,7 @@ impl App {
             Constraint::Length(1),
         ])
         .areas(area);
-        let title = self.navigation_title(area);
-        frame.render_widget(
-            Line::from(vec![
-                Span::styled(" FSX ", Style::new().black().on_cyan().bold()),
-                Span::raw(format!(" {}", title)),
-            ]),
-            header,
-        );
+        commands::header(self, frame, header);
         if let Mode::Places(places) = &self.mode {
             places.render(frame, body, status, keys);
             return;
@@ -315,7 +357,11 @@ impl App {
                 .render(Input::Rename, name, frame, status, keys);
             return;
         }
-        let [left, center, right] = self.split_areas(frame, body).unwrap_or_else(|| {
+        let details = self.details && !self.split_visible(area);
+        let [left, mut center, right] = self.split_areas(frame, body).unwrap_or_else(|| {
+            if details {
+                return [Rect::default(), body, Rect::default()];
+            }
             Layout::horizontal([
                 Constraint::Percentage(if body.width >= 90 { 20 } else { 0 }),
                 Constraint::Fill(1),
@@ -331,11 +377,18 @@ impl App {
                 &self.parent,
                 &mut self.parent_cursor,
                 None,
-                false,
+                Pane::Side,
             );
         }
+        if details && area.height >= 8 {
+            let [header, list] =
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(center);
+            frame.render_widget(commands::detail_header(header.width), header);
+            center = list;
+        }
         let label = format!(
-            " {:?} · {}{}{} ",
+            " {}{:?} · {}{}{} ",
+            if details { "Details  ·  " } else { "" },
             self.sort,
             self.items.len(),
             if self.hidden { " · all" } else { "" },
@@ -352,18 +405,19 @@ impl App {
             &self.items,
             &mut self.cursor,
             Some(&self.marked),
-            true,
+            if details { Pane::Details } else { Pane::Main },
         );
         if right.width > 0 {
-            let title = self
-                .current()
-                .map_or_else(|| " Preview ".into(), |item| format!(" {} ", item.label));
+            let title = self.current().map_or_else(
+                || " Preview ".into(),
+                |item| format!(" Preview  ·  {} ", item.label),
+            );
             frame.render_widget(
-                Paragraph::new(images.preview(self, right).unwrap_or(&self.preview)).block(
+                commands::preview(self, images.preview(self, right), right).block(
                     Block::bordered()
                         .border_type(BorderType::Rounded)
-                        .title(Span::raw(title).gray().bold())
-                        .border_style(Style::new().dark_gray()),
+                        .title(Span::raw(title).fg(theme::sky()).bold())
+                        .border_style(Style::new().fg(theme::edge())),
                 ),
                 right,
             );
@@ -373,6 +427,19 @@ impl App {
                 .commands
                 .editor
                 .render(*input, name, frame, status, keys),
+            Mode::Interrupted => {
+                let mut notice = String::from(" Input cancelled · resized");
+                if let Some(clip) = &self.clipboard {
+                    notice.push_str(&format!(" · {}", clip.label()));
+                }
+                frame.render_widget(Line::from(notice).fg(theme::gold()).bold(), status);
+                frame.render_widget(
+                    Line::from(" Esc back to files")
+                        .fg(theme::ink())
+                        .bg(theme::band()),
+                    keys,
+                );
+            }
             Mode::Browse => commands::footer(self, frame, status, keys),
             _ => (),
         }
@@ -438,6 +505,12 @@ fn review_rows<'a>(items: impl IntoIterator<Item = &'a Entry>, area: Rect) -> Op
     (!rows.is_empty() && rows.len() <= height).then(|| rows.join("\n"))
 }
 
+enum Pane {
+    Side,
+    Main,
+    Details,
+}
+
 fn listing(
     frame: &mut Frame,
     area: Rect,
@@ -445,8 +518,9 @@ fn listing(
     items: &[Entry],
     state: &mut ListState,
     marked: Option<&std::collections::BTreeSet<PathBuf>>,
-    active: bool,
+    pane: Pane,
 ) {
+    let active = !matches!(pane, Pane::Side);
     // Build widgets only for the visible window, keeping the logical cursor
     // in the complete snapshot across both scrolling and terminal resizes.
     let height = usize::from(area.height.saturating_sub(2));
@@ -460,30 +534,55 @@ fn listing(
     let mut visible = ListState::default().with_selected(state.selected().map(|i| i - start));
     let rows = items.iter().skip(start).take(height).map(|item| {
         let selected = marked.is_some_and(|set| set.contains(&item.path));
-        let row = commands::row(item, selected, area.width);
+        let row = if matches!(pane, Pane::Details) {
+            commands::detail_row(item, selected, area.width)
+        } else {
+            commands::row(item, selected, area.width)
+        };
         if selected {
-            row.yellow().bold()
+            row.fg(theme::gold()).bold()
         } else if item.directory {
-            row.cyan()
+            row.fg(theme::sky()).bold()
         } else if item.link {
-            row.magenta()
+            row.light_magenta()
         } else {
             row
         }
     });
-    let border = if active { Color::Cyan } else { Color::DarkGray };
+    let border = if active { theme::mint() } else { theme::edge() };
+    let title_color = if active {
+        theme::mint()
+    } else {
+        theme::muted()
+    };
     let list = List::new(rows)
         .block(
             Block::bordered()
                 .border_type(BorderType::Rounded)
-                .title(Span::raw(label).bold())
+                .bg(if active {
+                    theme::panel()
+                } else {
+                    theme::canvas()
+                })
+                .title(Span::raw(label).fg(title_color).bold())
                 .border_style(Style::default().fg(border)),
         )
         .highlight_symbol("›")
         .highlight_style(if active {
-            Style::new().black().on_light_cyan().bold()
+            theme::focus()
         } else {
-            Style::new().on_dark_gray()
+            theme::parked()
         });
     frame.render_stateful_widget(list, area, &mut visible);
+    if active && items.is_empty() {
+        let empty = if label.contains(" /") {
+            "No matches · / Enter"
+        } else {
+            "Empty · a file  A folder"
+        };
+        frame.render_widget(
+            Line::from(empty).fg(theme::muted()).centered(),
+            Rect::new(area.x + 1, area.y + area.height / 2, area.width - 2, 1),
+        );
+    }
 }

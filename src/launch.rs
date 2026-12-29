@@ -23,6 +23,7 @@ pub fn start() -> io::Result<Option<App>> {
                  Kitty: select an image for a preview. FSX_IMAGES=off disables images.\n\
                  In FSX: ? for shortcuts, : for commands, q to quit.\n\
                  t new tab, \\ split, Tab focus, b places, f/F find name/text.\n\
+                 ; quick pick, Z details, = compare split folders, 1-9 jump to tab.\n\
                  V view, I properties, z usage, M batch rename, U undo batch.\n\
                  y/x stage copy/cut, P review, p direct paste, D review Trash."
             )?;

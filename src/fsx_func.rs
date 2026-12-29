@@ -24,6 +24,7 @@ pub struct Entry {
     pub(crate) regular: bool,
     pub(crate) size: u64,
     modified: Option<std::time::SystemTime>,
+    pub(crate) stat: Option<(i64, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -71,6 +72,7 @@ impl Entry {
             identity: meta.as_ref().map(identity),
             regular: meta.as_ref().is_some_and(Metadata::is_file),
             size: meta.as_ref().map_or(0, Metadata::len),
+            stat: meta.as_ref().map(|m| (m.mtime(), m.mode() & 0o7777)),
             modified: meta.and_then(|m| m.modified().ok()),
             path,
         }
@@ -269,14 +271,18 @@ pub enum Input {
 
 pub enum Mode {
     Browse,
+    Interrupted,
     Help(u16),
     Commands(u16),
     Prompt(Input, String),
     Trash(Vec<Entry>),
     Places(crate::navigation::Places),
+    Pick(crate::commands::picker::Picker),
+    Compare(crate::commands::compare::Comparison),
 }
 
 pub struct App {
+    pub details: bool,
     pub transfers: crate::transfers::Transfers,
     pub inspect: Option<crate::inspect::Inspect>,
     pub organize: crate::organize::State,
@@ -302,6 +308,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf) -> io::Result<Self> {
         let mut app = Self {
+            details: false,
             transfers: Default::default(),
             inspect: None,
             organize: Default::default(),

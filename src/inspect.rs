@@ -411,7 +411,7 @@ fn properties(entry: &Entry, node: &File, m: &Metadata) -> io::Result<Vec<String
     Ok(rows)
 }
 
-fn timestamp(seconds: i64, ns: i64) -> String {
+pub(crate) fn timestamp(seconds: i64, ns: i64) -> String {
     // Decompose a Unix timestamp in UTC using Gregorian 400-year cycles.
     let days = seconds.div_euclid(86400);
     let mut year = 1970 + days.div_euclid(146097) * 400;

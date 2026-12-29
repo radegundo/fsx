@@ -487,7 +487,13 @@ class TerminalSafety(unittest.TestCase):
         def size(rows, cols):
             return lambda fd: fcntl.ioctl(fd, termios.TIOCSWINSZ,
                                          struct.pack('HHHH', rows, cols, 0, 0))
-        self.drive((b'Anew', size(2, 8), b'\r', size(24, 90), b'aok\rq'))
+        sequence = (b'Anew', size(2, 8), b'\r', size(24, 90))
+        output = self.drive((*sequence, b'aok\r\x03'))
+        self.assertIn('Input cancelled', '\n'.join(screen_rows(output).values()))
+        self.assertFalse((self.folder / 'new').exists())
+        self.assertFalse((self.folder / 'ok').exists())
+        # Once the cancellation is acknowledged, a fresh command must work.
+        self.drive((*sequence, b'\x1b[27u', b'aok\rq'))
         self.assertFalse((self.folder / 'new').exists())
         self.assertTrue((self.folder / 'ok').is_file())
 
